@@ -345,6 +345,30 @@ struct CrashTracePreserverTests {
         try? FileManager.default.removeItem(at: mmapURL)
     }
 
+    @Test("cleanup과 persistSync 동시 호출 스레드 안전성")
+    func concurrentCleanupAndPersistSyncAreThreadSafe() async {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_concurrent_cleanup_\(UUID().uuidString).json")
+        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0 ..< 20 {
+                group.addTask {
+                    preserver.persistSync()
+                }
+            }
+            group.addTask {
+                await preserver.cleanup()
+            }
+        }
+
+        #expect(!preserver.hasCrashData())
+
+        try? FileManager.default.removeItem(at: tempURL)
+        let mmapURL = tempURL.deletingPathExtension().appendingPathExtension("mmap")
+        try? FileManager.default.removeItem(at: mmapURL)
+    }
+
     // MARK: - Helper
 
     private func createTestMessage(
