@@ -98,6 +98,14 @@ struct TraceKitConfigurationTests {
         #expect(config.sampleRate == 0.0)
     }
 
+    @Test("buffer 설정 유효 범위 제한")
+    func bufferConfigurationIsNormalized() {
+        let config = TraceKitConfiguration(bufferSize: 0, flushInterval: -1)
+
+        #expect(config.bufferSize == 1)
+        #expect(config.flushInterval == 0)
+    }
+
     // MARK: - Merge Tests
 
     @Test("설정 병합 - 기본 값 유지")

@@ -43,8 +43,8 @@ public struct TraceKitConfiguration: Sendable, Equatable {
         self.disabledDestinations = disabledDestinations
         self.isSanitizingEnabled = isSanitizingEnabled
         self.sampleRate = min(max(sampleRate, 0.0), 1.0)
-        self.bufferSize = bufferSize
-        self.flushInterval = flushInterval
+        self.bufferSize = max(bufferSize, 1)
+        self.flushInterval = max(flushInterval, 0)
     }
 
     /// 다른 설정과 병합 (other가 우선)

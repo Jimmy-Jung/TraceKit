@@ -263,6 +263,28 @@ struct LaunchArgumentParserTests {
         #expect(config?.isSanitizingEnabled == false)
     }
 
+    @Test("지정하지 않은 launch 설정은 base 값을 유지")
+    func unspecifiedArgumentsPreserveBaseConfiguration() {
+        let base = TraceKitConfiguration(
+            minLevel: .info,
+            isSanitizingEnabled: true,
+            sampleRate: 0.2,
+            bufferSize: 25,
+            flushInterval: 12
+        )
+
+        let config = LaunchArgumentParser.parse(
+            from: ["app", "-disableConsole"],
+            base: base
+        )
+
+        #expect(config?.minLevel == .info)
+        #expect(config?.isSanitizingEnabled == true)
+        #expect(config?.sampleRate == 0.2)
+        #expect(config?.bufferSize == 25)
+        #expect(config?.flushInterval == 12)
+    }
+
     // MARK: - isDestinationEnabled Tests
 
     @Test("isDestinationEnabled 체크")

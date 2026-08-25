@@ -88,6 +88,8 @@ public final class TraceKitBuilder: @unchecked Sendable {
     @discardableResult
     public func withBuffer(policy: TraceBufferPolicy = .default) -> Self {
         bufferPolicy = policy
+        configuration.bufferSize = policy.maxSize
+        configuration.flushInterval = policy.flushInterval
         return self
     }
 
@@ -95,6 +97,7 @@ public final class TraceKitBuilder: @unchecked Sendable {
     @discardableResult
     public func withSampling(policy: SamplingPolicy) -> Self {
         samplingPolicy = policy
+        configuration.sampleRate = policy.defaultRate
         return self
     }
 
@@ -156,8 +159,8 @@ public final class TraceKitBuilder: @unchecked Sendable {
     public func build() async -> TraceKit {
         // Launch Argument 적용
         var finalConfig = configuration
-        if applyLaunchArgs, let launchConfig = LaunchArgumentParser.parse() {
-            finalConfig = finalConfig.merged(with: launchConfig)
+        if applyLaunchArgs, let launchConfig = LaunchArgumentParser.parse(base: finalConfig) {
+            finalConfig = launchConfig
         }
 
         let logger = TraceKit(configuration: finalConfig)
@@ -169,13 +172,25 @@ public final class TraceKitBuilder: @unchecked Sendable {
 
         // 버퍼 설정
         if let bufferPolicy = bufferPolicy {
-            let buffer = TraceBuffer(policy: bufferPolicy)
-            logger.setBuffer(buffer)
+            let effectivePolicy = TraceBufferPolicy(
+                maxSize: finalConfig.bufferSize,
+                flushInterval: finalConfig.flushInterval,
+                flushOnLevel: bufferPolicy.flushOnLevel,
+                flushOnBackground: bufferPolicy.flushOnBackground
+            )
+            let buffer = TraceBuffer(policy: effectivePolicy)
+            await logger.setBuffer(buffer)
         }
 
         // 샘플러 설정
         if let samplingPolicy = samplingPolicy {
-            let sampler = TraceSampler(policy: samplingPolicy)
+            let effectivePolicy = SamplingPolicy(
+                defaultRate: finalConfig.sampleRate,
+                ratesByLevel: samplingPolicy.ratesByLevel,
+                ratesByCategory: samplingPolicy.ratesByCategory,
+                alwaysIncludeLevels: samplingPolicy.alwaysIncludeLevels
+            )
+            let sampler = TraceSampler(policy: effectivePolicy)
             logger.setSampler(sampler)
         }
 

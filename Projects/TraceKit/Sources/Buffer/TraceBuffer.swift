@@ -9,7 +9,7 @@ import Foundation
 /// - Note: 로그를 일시 저장하고 배치로 플러시
 public actor TraceBuffer {
     /// 버퍼 정책
-    private let policy: TraceBufferPolicy
+    private var policy: TraceBufferPolicy
 
     /// 내부 버퍼
     private var buffer: [TraceMessage] = []
@@ -61,13 +61,14 @@ public actor TraceBuffer {
     /// 자동 플러시 시작
     public func startAutoFlush(handler: @escaping @Sendable ([TraceMessage]) async -> Void) {
         flushHandler = handler
+        autoFlushTask?.cancel()
 
         guard policy.flushInterval > 0 else { return }
 
-        autoFlushTask?.cancel()
+        let flushInterval = policy.flushInterval
         autoFlushTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64((self?.policy.flushInterval ?? 0) * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(flushInterval * 1_000_000_000))
 
                 guard !Task.isCancelled else { break }
                 await self?.performFlush()
@@ -79,6 +80,24 @@ public actor TraceBuffer {
     public func stopAutoFlush() {
         autoFlushTask?.cancel()
         autoFlushTask = nil
+    }
+
+    /// configuration에서 관리하는 buffer 크기와 flush 간격 갱신
+    public func updateConfiguration(maxSize: Int, flushInterval: TimeInterval) async {
+        policy = TraceBufferPolicy(
+            maxSize: max(maxSize, 1),
+            flushInterval: max(flushInterval, 0),
+            flushOnLevel: policy.flushOnLevel,
+            flushOnBackground: policy.flushOnBackground
+        )
+
+        if let flushHandler {
+            startAutoFlush(handler: flushHandler)
+        }
+
+        if buffer.count >= policy.maxSize {
+            await performFlush()
+        }
     }
 
     /// 현재 버퍼 크기

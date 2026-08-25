@@ -194,6 +194,72 @@ struct TraceKitIntegrationTests {
         #expect(message.metadata?["owner"]?.value as? String == "[EMAIL_REDACTED]")
     }
 
+    @Test("configuration sampleRate는 별도 sampler 주입 없이 적용")
+    func configurationSampleRateCreatesSampler() async {
+        let destination = TestTraceDestination(identifier: "sampled")
+        let logger = await TraceKitBuilder()
+            .addDestination(destination)
+            .with(configuration: TraceKitConfiguration(sampleRate: 0))
+            .build()
+
+        await logger.info("sampled out")
+        await logger.error("always included")
+
+        let messages = await destination.messages()
+        #expect(messages.map(\.message) == ["always included"])
+    }
+
+    @Test("configuration buffer 값은 활성 buffer 정책에 적용")
+    func configurationValuesDriveEnabledBuffer() async {
+        let destination = TestTraceDestination(identifier: "buffered")
+        let logger = await TraceKitBuilder()
+            .addDestination(destination)
+            .withBuffer(
+                policy: TraceBufferPolicy(
+                    maxSize: 100,
+                    flushInterval: 30,
+                    flushOnLevel: nil
+                )
+            )
+            .with(configuration: TraceKitConfiguration(bufferSize: 1, flushInterval: 0))
+            .build()
+
+        await logger.info("flush from configuration")
+
+        #expect(await destination.messages().map(\.message) == ["flush from configuration"])
+    }
+
+    @Test("runtime configure는 기존 buffer 크기와 간격을 갱신")
+    func runtimeConfigureUpdatesBufferPolicy() async {
+        let destination = TestTraceDestination(identifier: "runtime-buffer")
+        let logger = await TraceKitBuilder()
+            .addDestination(destination)
+            .with(configuration: .debug)
+            .withBuffer(
+                policy: TraceBufferPolicy(
+                    maxSize: 3,
+                    flushInterval: 30,
+                    flushOnLevel: nil
+                )
+            )
+            .build()
+
+        await logger.info("first")
+        await logger.info("second")
+        #expect(await destination.messages().isEmpty)
+
+        await logger.configure(
+            TraceKitConfiguration(
+                isSanitizingEnabled: false,
+                bufferSize: 2,
+                flushInterval: 0
+            )
+        )
+
+        let messages = await destination.messages().map(\.message)
+        #expect(messages == ["first", "second"])
+    }
+
     @Test("주입한 CrashTracePreserver를 통해 로그가 기록되고 복구 가능함")
     @TraceKitActor
     func builderUsesInjectedCrashPreserver() async throws {
