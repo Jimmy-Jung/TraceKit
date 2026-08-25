@@ -14,7 +14,7 @@ import PackageDescription
             "FirebaseAnalytics": .staticLibrary,
             "FirebaseCrashlytics": .staticLibrary,
             "FirebaseRemoteConfig": .staticLibrary,
-            "FirebasePerformance": .staticLibrary
+            "FirebasePerformance": .staticLibrary,
         ]
     )
 #endif
@@ -29,6 +29,10 @@ let package = Package(
         .package(
             url: "https://github.com/getsentry/sentry-cocoa",
             from: "8.0.0"
-        )
+        ),
+        .package(
+            url: "https://github.com/mixpanel/mixpanel-swift",
+            exact: "6.3.0"
+        ),
     ]
 )

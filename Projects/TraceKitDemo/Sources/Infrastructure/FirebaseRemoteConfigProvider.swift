@@ -30,7 +30,7 @@ import TraceKit
 /// | `tracekit_sampling_rate` | Double | `defaultPolicy.sampleRate` |
 /// | `tracekit_rate_limit_per_minute` | Int (0이면 미적용) | `defaultPolicy.rateLimit` |
 /// | `tracekit_enable_crashlytics` | Bool | `firebase.crashlytics` 활성/비활성 |
-/// | `tracekit_enable_analytics` | Bool | `firebase.analytics` 활성/비활성 |
+/// | `tracekit_enable_analytics` | Bool | `firebase.analytics`·`mixpanel.analytics` 활성/비활성 |
 /// | `tracekit_enable_performance` | Bool | `firebase.performance` 활성/비활성 |
 /// | `tracekit_enable_sanitizer` | Bool | **무시** — 개인정보 경계는 원격 완화 불가(R-5) |
 actor FirebaseRemoteConfigProvider: TraceConfigProvider {
@@ -240,6 +240,7 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
         let slotKeys: [(key: String, identifier: String)] = [
             ("tracekit_enable_crashlytics", "firebase.crashlytics"),
             ("tracekit_enable_analytics", "firebase.analytics"),
+            ("tracekit_enable_analytics", "mixpanel.analytics"),
             ("tracekit_enable_performance", "firebase.performance"),
         ]
         for slot in slotKeys where !remoteConfig[slot.key].boolValue {

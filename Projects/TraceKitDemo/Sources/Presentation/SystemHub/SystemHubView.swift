@@ -35,6 +35,7 @@ struct SystemHubView: View {
                 case .diagnostics:
                     AdapterDiagnosticsView(
                         isFirebaseConfigured: TraceKitSetup.isFirebaseConfigured,
+                        isMixpanelConfigured: TraceKitSetup.isMixpanelConfigured,
                         isRemoteConfigAvailable: remoteConfigModel.isRemoteConfigAvailable
                     )
                 case nil:
@@ -128,14 +129,8 @@ private struct RuntimeSettingsView: View {
             }
 
             Section {
-                SystemKeyValueRow("Sensitive Data Masking") {
-                    Label("빌드 시 고정", systemImage: "lock.fill")
-                        .foregroundStyle(.secondary)
-                }
-                SystemKeyValueRow("Persistence 허용") {
-                    Label("빌드 시 고정", systemImage: "lock.fill")
-                        .foregroundStyle(.secondary)
-                }
+                SystemStatusRow(title: "Sensitive Data Masking", value: "빌드 시 고정", icon: "lock.fill")
+                SystemStatusRow(title: "Persistence 허용", value: "빌드 시 고정", icon: "lock.fill")
             } header: {
                 Text("Privacy Boundary")
             } footer: {
@@ -147,6 +142,8 @@ private struct RuntimeSettingsView: View {
                     Task { await model.apply() }
                 } label: {
                     Label("Runtime 설정 적용", systemImage: "checkmark.circle")
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
@@ -280,9 +277,7 @@ private struct RemoteConfigStatusView: View {
                         SystemKeyValueRow("Remote sanitizer 값") {
                             Text(config.isSanitizerEnabled ? "요청: 켜짐" : "요청: 꺼짐")
                         }
-                        SystemKeyValueRow("실제 Privacy Boundary") {
-                            Label("빌드 시 고정", systemImage: "lock.fill")
-                        }
+                        SystemStatusRow(title: "실제 Privacy Boundary", value: "빌드 시 고정", icon: "lock.fill")
                     } header: {
                         Text("Privacy")
                     } footer: {
@@ -502,6 +497,7 @@ private enum CrashKind: String, CaseIterable, Identifiable {
 
 private struct AdapterDiagnosticsView: View {
     let isFirebaseConfigured: Bool
+    let isMixpanelConfigured: Bool
     let isRemoteConfigAvailable: Bool
 
     var body: some View {
@@ -549,6 +545,19 @@ private struct AdapterDiagnosticsView: View {
                 Text("Sentry")
             } footer: {
                 Text("설정 파일 감지는 SDK 초기화 또는 이벤트 수신 완료를 의미하지 않습니다.")
+            }
+
+            Section {
+                SystemStatusRow(
+                    title: "Analytics",
+                    value: isMixpanelConfigured ? "Adapter 등록됨 · 수신 미확인" : "미등록 · 설정 없음",
+                    icon: isMixpanelConfigured ? "checkmark.circle.fill" : "minus.circle",
+                    tone: isMixpanelConfigured ? .informational : .neutral
+                )
+            } header: {
+                Text("Mixpanel")
+            } footer: {
+                Text("TraceKit 수동 이벤트만 전달하며 자동 이벤트 수집은 비활성화합니다.")
             }
 
             Section {
@@ -719,10 +728,14 @@ struct SystemKeyValueRow<Value: View>: View {
             }
             .accessibilityElement(children: .combine)
         } else {
-            LabeledContent(title) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                Spacer(minLength: 12)
                 value
                     .multilineTextAlignment(.trailing)
+                    .foregroundStyle(.secondary)
             }
+            .accessibilityElement(children: .combine)
         }
     }
 }

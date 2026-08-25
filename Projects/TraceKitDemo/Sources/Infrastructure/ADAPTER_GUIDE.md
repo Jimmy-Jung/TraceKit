@@ -139,6 +139,18 @@ func spanEnded(_ span: TraceSpanEnded) async {
 자동 계측(`enableAutoPerformanceTracing` 등)은 초기화에서 꺼 둔다 —
 TraceKit 수동 계측과의 이중 집계 방지 (§2-5).
 
+## 4-c. Mixpanel 슬롯 활성 (데모)
+
+1. Mixpanel Project Settings에서 **Project Token** 확인
+2. `Resources/Mixpanel.plist.example`을 `MixpanelConfig.plist`로 복사하고 `DebugToken` 기입
+   (`ReleaseToken`은 배포 프로젝트를 분리해 명시적으로 활성화할 때만 기입)
+3. `tuist generate --no-open` 재실행 — 파일이 있으면 `TraceKitSetup`이 분석·사용자 컨텍스트 채널에 자동 등록한다.
+   파일이 없거나 예시 Token이면 슬롯은 비활성화된다. `MixpanelConfig.plist`는 gitignore 대상이다.
+
+SDK의 자동 이벤트는 끄고 `TraceKit.track`/`trackScreen`을 단일 수집원으로 사용한다.
+People 프로퍼티는 데모가 실제 사용하는 `plan`만 허용한다. 배포 전 Xcode aggregate privacy report와
+App Store Connect Privacy Nutrition Label에 User ID·Device ID·Product Interaction 수집을 반영한다.
+
 ## 5. 등록 예시
 
 ```swift

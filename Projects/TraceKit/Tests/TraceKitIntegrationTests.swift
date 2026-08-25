@@ -84,6 +84,21 @@ struct TraceKitIntegrationTests {
         #expect(contexts[1]?.customAttributes["tier"] == .string("vip")) // 속성 갱신
     }
 
+    @Test("다른 userId로 전환하면 이전 사용자 속성을 계승하지 않는다")
+    func accountSwitchClearsPreviousAttributes() async {
+        let userSpy = SpyUserContextDestination()
+        let kit = await TraceKitBuilder().addUserContextDestination(userSpy).build()
+
+        await kit.setUser(id: "user-1", attributes: ["plan": .string("pro")])
+        await kit.setUser(id: "user-2", attributes: ["locale": .string("ko")])
+        await kit.flush()
+
+        let contexts = await userSpy.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[1]?.userId == "user-2")
+        #expect(contexts[1]?.customAttributes == ["locale": .string("ko")])
+    }
+
     @Test("로그아웃은 provider가 들고 있는 userId도 로컬에서 지운다 (리뷰 L3 회귀)")
     func logoutClearsProviderHeldUserId() async throws {
         // provider가 자체 userId 상태를 가진 시나리오

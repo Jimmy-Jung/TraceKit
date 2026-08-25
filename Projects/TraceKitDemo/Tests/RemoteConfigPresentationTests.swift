@@ -83,6 +83,7 @@ struct RemoteConfigPresentationTests {
         #expect(providerSource.contains("name: .remoteConfigRealtimeDidUpdate"))
         #expect(viewModelSource.contains("guard !isFetching else { return }"))
         #expect(viewModelSource.contains("lastFetchStatus = FetchStatus(snapshot.fetchState)"))
+        #expect(providerSource.contains("(\"tracekit_enable_analytics\", \"mixpanel.analytics\")"))
     }
 
     private func sourceText(at relativePath: String) throws -> String {

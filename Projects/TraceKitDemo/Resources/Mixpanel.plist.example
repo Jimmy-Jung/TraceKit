@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Mixpanel Project Settings에서 Project Token을 확인한다.
+	     이 파일을 MixpanelConfig.plist로 복사하고 실제 토큰을 넣는다.
+	     MixpanelConfig.plist는 gitignore 대상이며, 파일이 없으면 슬롯은 자동 비활성화된다. -->
+	<key>DebugToken</key>
+	<string>YOUR_MIXPANEL_PROJECT_TOKEN</string>
+	<key>ReleaseToken</key>
+	<string></string>
+</dict>
+</plist>

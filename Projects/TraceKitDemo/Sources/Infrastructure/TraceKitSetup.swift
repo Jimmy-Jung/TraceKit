@@ -13,6 +13,10 @@ import UIKit
     import Sentry
 #endif
 
+#if canImport(Mixpanel)
+    import Mixpanel
+#endif
+
 /// 데모 앱의 TraceKit 구성 진입점
 ///
 /// §4.9.1 "앱 초기화 — SwiftUI 앱 풀 스택 구성"의 레퍼런스 구현이다.
@@ -22,6 +26,7 @@ import UIKit
 /// - 로깅: OSLog · File(bounded buffer)
 /// - 크래시/에러: Firebase Crashlytics (에러 + breadcrumb + 사용자 컨텍스트)
 /// - 분석: Firebase Analytics
+/// - 제품 분석: Mixpanel (설정 파일이 있을 때)
 /// - 성능: Firebase Performance (spanStarted/spanEnded lifecycle)
 /// - 제어 평면: Firebase Remote Config provider
 /// - 진단 입력: MetricKit source
@@ -30,6 +35,9 @@ enum TraceKitSetup {
 
     @MainActor
     private(set) static var isFirebaseConfigured = false
+
+    @MainActor
+    private(set) static var isMixpanelConfigured = false
 
     @MainActor
     private(set) static var recoveredCrashLogs: [TraceMessage] = []
@@ -81,6 +89,9 @@ enum TraceKitSetup {
     private static func performConfiguration() async {
         let firebaseReady = configureFirebase()
         isFirebaseConfigured = firebaseReady
+
+        let mixpanelReady = configureMixpanel()
+        isMixpanelConfigured = mixpanelReady
 
         if !firebaseReady {
             cachedRemoteConfigManager = nil
@@ -159,6 +170,15 @@ enum TraceKitSetup {
             }
         }
 
+        #if canImport(Mixpanel)
+            if mixpanelReady {
+                let mixpanel = MixpanelTraceDestination(allowedUserPropertyKeys: ["plan"])
+                builder = builder
+                    .addAnalyticsDestination(mixpanel)
+                    .addUserContextDestination(mixpanel)
+            }
+        #endif
+
         // ③-b Sentry 슬롯 — Resources/Sentry.plist(DSN)가 있을 때만 활성.
         //     GoogleService-Info와 같은 파일 존재 게이트 패턴.
         //     같은 identifier의 네 채널이 하나의 ordered lane을 공유한다 (§4.9.10).
@@ -216,6 +236,7 @@ enum TraceKitSetup {
 
         await TraceKit.info("TraceKit 구성 완료", category: "TraceKit", metadata: [
             "firebase": .bool(firebaseReady),
+            "mixpanel": .bool(mixpanelReady),
         ])
     }
 
@@ -274,6 +295,45 @@ enum TraceKitSetup {
             return true
         }
     #endif
+
+    // MARK: - Mixpanel
+
+    @MainActor
+    private static func configureMixpanel() -> Bool {
+        #if canImport(Mixpanel)
+            guard
+                let url = Bundle.main.url(forResource: "MixpanelConfig", withExtension: "plist"),
+                let data = try? Data(contentsOf: url),
+                let plist = try? PropertyListSerialization.propertyList(
+                    from: data, options: [], format: nil
+                ) as? [String: Any],
+                let rawToken = plist[mixpanelTokenKey] as? String
+            else {
+                print("ℹ️ [Mixpanel] MixpanelConfig.plist 없음, Mixpanel 슬롯 비활성")
+                return false
+            }
+
+            let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty, token != "YOUR_MIXPANEL_PROJECT_TOKEN" else {
+                print("ℹ️ [Mixpanel] Project Token 미설정, Mixpanel 슬롯 비활성")
+                return false
+            }
+
+            Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+            print("✅ [Mixpanel] 초기화 완료")
+            return true
+        #else
+            return false
+        #endif
+    }
+
+    private static var mixpanelTokenKey: String {
+        #if DEBUG
+            "DebugToken"
+        #else
+            "ReleaseToken"
+        #endif
+    }
 
     // MARK: - 크래시 복구
 

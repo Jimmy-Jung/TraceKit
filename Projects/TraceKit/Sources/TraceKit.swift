@@ -329,6 +329,7 @@ public final class TraceKit {
     /// - `id`가 nil이고 `attributes`가 비면 **로그아웃** — nil을 전파하고 로컬 userId도 지웁니다.
     /// - `id`가 nil이고 `attributes`가 있으면 **속성만 갱신** — 기존 userId를 유지합니다.
     ///   userId를 지우면서 속성을 남기려면 로그아웃 후 다시 호출하세요.
+    /// - `id`가 기존 userId와 다르면 **계정 전환** — 이전 사용자의 속성을 지운 뒤 새 속성을 적용합니다.
     public func setUser(
         id: String?,
         attributes: [String: TraceMetadataValue] = [:]
@@ -345,6 +346,9 @@ public final class TraceKit {
 
         var context = await resolveUserContext() ?? .minimal()
         if let id {
+            if context.userId != id {
+                context.customAttributes = [:]
+            }
             context.userId = id
         }
         context.customAttributes.merge(attributes) { _, updated in updated }

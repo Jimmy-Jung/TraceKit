@@ -21,6 +21,7 @@ let project = Project(
             infoPlist: .extendingDefault(
                 with: [
                     "UILaunchScreen": [:],
+                    "FirebaseAutomaticScreenReportingEnabled": false,
                     "UISupportedInterfaceOrientations": [
                         "UIInterfaceOrientationPortrait",
                         "UIInterfaceOrientationLandscapeLeft",
@@ -107,6 +108,7 @@ let project = Project(
                 .external(name: "FirebasePerformance"),
                 .external(name: "FirebaseRemoteConfig"),
                 .external(name: "Sentry"),
+                .external(name: "Mixpanel"),
             ],
             settings: .settings(
                 base: [
