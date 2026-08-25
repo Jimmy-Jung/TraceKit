@@ -28,8 +28,8 @@
 
 ## 최종 검증
 
-- [ ] `swift test --enable-code-coverage`
-- [ ] `swift test --sanitize=thread`
-- [ ] `swift build -c release`
-- [ ] iOS Simulator `xcodebuild`
-- [ ] `git status`와 커밋별 변경 범위 확인
+- [x] `swift test --enable-code-coverage`
+- [x] `swift test --sanitize=thread`
+- [x] `swift build -c release`
+- [x] iOS Simulator `xcodebuild`
+- [x] `git status`와 커밋별 변경 범위 확인
