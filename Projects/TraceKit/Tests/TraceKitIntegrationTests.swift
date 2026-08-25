@@ -176,6 +176,24 @@ struct TraceKitIntegrationTests {
         #expect(messages.first?.message == "before")
     }
 
+    @Test("sanitization 활성화 설정은 기본 sanitizer를 자동 적용")
+    func enabledSanitizationUsesDefaultSanitizer() async throws {
+        let destination = TestTraceDestination(identifier: "sanitized")
+        let logger = await TraceKitBuilder()
+            .addDestination(destination)
+            .with(configuration: .default)
+            .build()
+
+        await logger.info(
+            "contact person@example.com",
+            metadata: ["owner": AnyCodable("owner@example.com")]
+        )
+
+        let message = try #require(await destination.messages().first)
+        #expect(message.message == "contact [EMAIL_REDACTED]")
+        #expect(message.metadata?["owner"]?.value as? String == "[EMAIL_REDACTED]")
+    }
+
     @Test("주입한 CrashTracePreserver를 통해 로그가 기록되고 복구 가능함")
     @TraceKitActor
     func builderUsesInjectedCrashPreserver() async throws {

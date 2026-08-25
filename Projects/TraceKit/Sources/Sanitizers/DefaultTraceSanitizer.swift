@@ -25,14 +25,18 @@ public struct DefaultTraceSanitizer: TraceSanitizer {
     public func sanitize(_ message: TraceMessage) -> TraceMessage {
         guard isEnabled else { return message }
 
-        let sanitizedText = sanitizeText(message.message)
-
-        // 메시지가 변경되지 않았으면 원본 반환
-        if sanitizedText == message.message {
-            return message
-        }
-
-        return message.withSanitizedMessage(sanitizedText)
+        return TraceMessage(
+            id: message.id,
+            level: message.level,
+            message: sanitizeText(message.message),
+            category: message.category,
+            metadata: message.metadata.map(sanitizeMetadata),
+            userContext: message.userContext.map(sanitizeContext),
+            timestamp: message.timestamp,
+            file: message.file,
+            function: message.function,
+            line: message.line
+        )
     }
 
     /// 텍스트에서 민감 정보 마스킹
@@ -52,6 +56,75 @@ public struct DefaultTraceSanitizer: TraceSanitizer {
         }
 
         return result
+    }
+
+    /// metadata의 문자열 값을 중첩 collection까지 재귀적으로 정제
+    private func sanitizeValue(_ value: AnyCodable) -> AnyCodable {
+        AnyCodable(sanitizeValue(value.value))
+    }
+
+    private func sanitizeValue(_ value: Any) -> Any {
+        switch value {
+        case let string as String:
+            return sanitizeText(string)
+        case let array as [AnyCodable]:
+            return array.map { sanitizeValue($0.value) }
+        case let dictionary as [String: AnyCodable]:
+            return sanitizeDictionary(dictionary.mapValues(\.value))
+        case let array as [Any]:
+            return array.map(sanitizeValue)
+        case let dictionary as [String: Any]:
+            return sanitizeDictionary(dictionary)
+        case is NSNull, is Bool, is Int, is Double:
+            return value
+        default:
+            return sanitizeText(String(describing: value))
+        }
+    }
+
+    private func sanitizeMetadata(_ metadata: [String: AnyCodable]) -> [String: AnyCodable] {
+        var result: [String: AnyCodable] = [:]
+        for key in metadata.keys.sorted() {
+            guard let value = metadata[key] else { continue }
+            let sanitizedKey = uniqueSanitizedKey(for: key, existingKeys: Set(result.keys))
+            result[sanitizedKey] = sanitizeValue(value)
+        }
+        return result
+    }
+
+    private func sanitizeDictionary(_ dictionary: [String: Any]) -> [String: Any] {
+        var result: [String: Any] = [:]
+        for key in dictionary.keys.sorted() {
+            guard let value = dictionary[key] else { continue }
+            let sanitizedKey = uniqueSanitizedKey(for: key, existingKeys: Set(result.keys))
+            result[sanitizedKey] = sanitizeValue(value)
+        }
+        return result
+    }
+
+    private func uniqueSanitizedKey(for key: String, existingKeys: Set<String>) -> String {
+        let sanitizedKey = sanitizeText(key)
+        guard existingKeys.contains(sanitizedKey) else { return sanitizedKey }
+
+        var suffix = 2
+        while existingKeys.contains("\(sanitizedKey)_\(suffix)") {
+            suffix += 1
+        }
+        return "\(sanitizedKey)_\(suffix)"
+    }
+
+    private func sanitizeContext(_ context: UserContext) -> UserContext {
+        UserContext(
+            userId: context.userId.map(sanitizeText),
+            sessionId: context.sessionId.map(sanitizeText),
+            deviceId: sanitizeText(context.deviceId),
+            appVersion: sanitizeText(context.appVersion),
+            buildNumber: sanitizeText(context.buildNumber),
+            osVersion: sanitizeText(context.osVersion),
+            deviceModel: sanitizeText(context.deviceModel),
+            environment: context.environment,
+            customAttributes: sanitizeMetadata(context.customAttributes)
+        )
     }
 }
 

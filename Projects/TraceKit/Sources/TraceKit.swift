@@ -65,6 +65,7 @@ public final class TraceKit {
 
     public init(configuration: TraceKitConfiguration = .default) {
         self.configuration = configuration
+        sanitizer = configuration.isSanitizingEnabled ? DefaultTraceSanitizer() : nil
         tracer = PerformanceTracer()
     }
 
@@ -81,6 +82,10 @@ public final class TraceKit {
     public func configure(_ newConfiguration: TraceKitConfiguration) {
         let oldConfiguration = configuration
         configuration = newConfiguration
+
+        if newConfiguration.isSanitizingEnabled, sanitizer == nil {
+            sanitizer = DefaultTraceSanitizer()
+        }
 
         // 샘플러 업데이트 (새 샘플링 비율로 재생성)
         if sampler != nil {

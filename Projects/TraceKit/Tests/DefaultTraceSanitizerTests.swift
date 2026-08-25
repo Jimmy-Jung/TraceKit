@@ -196,6 +196,56 @@ struct DefaultTraceSanitizerTests {
         #expect(sanitized.id == message.id)
     }
 
+    @Test("metadata와 사용자 컨텍스트의 민감정보 마스킹")
+    func masksMetadataAndUserContext() throws {
+        // Given
+        let sanitizer = DefaultTraceSanitizer()
+        let context = UserContext(
+            userId: "person@example.com",
+            sessionId: "safe-session",
+            deviceId: "safe-device",
+            appVersion: "1.0.0",
+            buildNumber: "1",
+            osVersion: "26.0",
+            deviceModel: "iPhone",
+            environment: .production,
+            customAttributes: ["contact": AnyCodable("owner@example.com")]
+        )
+        let message = TraceMessage(
+            level: .info,
+            message: "safe message",
+            category: "Auth",
+            metadata: [
+                "email": AnyCodable("metadata@example.com"),
+                "nested": AnyCodable(["password": "password=secret123"]),
+                "metadata-key@example.com": AnyCodable(true),
+            ],
+            userContext: context,
+            file: #file,
+            function: #function,
+            line: #line
+        )
+
+        // When
+        let sanitized = sanitizer.sanitize(message)
+
+        // Then
+        #expect(sanitized.metadata?["email"]?.value as? String == "[EMAIL_REDACTED]")
+
+        let nested = try #require(sanitized.metadata?["nested"]?.value as? [String: Any])
+        #expect(nested["password"] as? String == "[PASSWORD_REDACTED]")
+        #expect(sanitized.userContext?.userId == "[EMAIL_REDACTED]")
+        #expect(sanitized.userContext?.customAttributes["contact"]?.value as? String == "[EMAIL_REDACTED]")
+        #expect(sanitized.userContext?.sessionId == "safe-session")
+        #expect(sanitized.metadata?["[EMAIL_REDACTED]"]?.value as? Bool == true)
+
+        let json = JSONTraceFormatter().format(sanitized)
+        #expect(!json.contains("metadata@example.com"))
+        #expect(!json.contains("person@example.com"))
+        #expect(!json.contains("owner@example.com"))
+        #expect(!json.contains("metadata-key@example.com"))
+    }
+
     // MARK: - Builder Tests
 
     @Test("빌더로 커스텀 패턴 추가")
