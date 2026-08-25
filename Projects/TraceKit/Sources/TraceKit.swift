@@ -1,787 +1,626 @@
 // TraceKit.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
-/// 메인 로거 클래스
-/// - Note: 로그 수집, 필터링, 분배를 담당하는 파사드
+/// 시멘틱 계측 파사드
+///
+/// 로그·에러·이벤트·화면·사용자 컨텍스트·성능 스팬·OS 진단을 각각의 의미를 보존한 채
+/// ``TraceRouter``로 넘깁니다. 모든 외부 전송·디스크 저장 앞에는 불변
+/// ``TracePrivacyBoundary``가 놓입니다.
+///
+/// ## 사용 표면은 정적 async API 하나
+/// ```swift
+/// await TraceKit.info("주문 생성", category: "Order", metadata: ["item_count": .int(3)])
+/// await TraceKit.record(error, severity: .error, category: "Payment", contextID: contextID)
+/// await TraceKit.track("purchase_completed", contextID: contextID, properties: ["amount": .int(9900)])
+/// let receipt = await TraceKit.measure(name: "checkout") { await service.checkout() }
+/// ```
+/// 동기 문맥의 fire-and-forget이 필요하면 호출부가 `Task { await ... }`를 소유합니다.
+/// 별도 표면(`TraceKit.async`, 정적 fire-and-forget 오버로드)은 두지 않습니다.
 @TraceKitActor
 public final class TraceKit {
-    // MARK: - Singleton
+    // MARK: - Shared
 
-    /// 공유 인스턴스 (내부 사용, 초기화 후 불변)
-    /// - Note: TraceKitBuilder.buildAsShared()를 통해 설정됨
     private static var _shared: TraceKit?
 
-    /// 공유 인스턴스 접근
-    private static var shared: TraceKit {
-        guard let instance = _shared else {
-            // 기본 인스턴스 생성 (설정되지 않은 경우)
-            let defaultTraceKit = TraceKit()
-            _shared = defaultTraceKit
-            return defaultTraceKit
-        }
-        return instance
+    /// `buildAsShared()` 이전 호출을 보관하는 버퍼 (H-3)
+    private static let pendingBuffer = PendingSignalBuffer()
+
+    /// 공유 인스턴스가 구성되었는지
+    public static var isConfigured: Bool { _shared != nil }
+
+    /// 공유 인스턴스 설정 후 대기 중이던 호출을 순서대로 재생한다.
+    static func setShared(_ instance: TraceKit) async {
+        _shared = instance
+        await instance.replayPendingOperations()
     }
 
-    /// Async 로거 인스턴스
-    /// - Note: 순서 보장이 필요한 경우 사용. `await TraceKit.async.info(...)`
-    public static var async: TraceKit { shared }
+    /// 정적 API가 사용하는 현재 공유 인스턴스
+    static func sharedInstance() -> TraceKit? { _shared }
 
-    /// 공유 인스턴스 설정 (내부 전용)
-    static func setShared(_ logger: TraceKit) {
-        _shared = logger
+    /// 공유 인스턴스가 없을 때 호출을 보관한다.
+    static func bufferUntilConfigured(_ operation: PendingSignalBuffer.Operation) async {
+        await pendingBuffer.append(operation)
+    }
+
+    /// 공유 인스턴스 해제 — 테스트 격리용
+    static func resetShared() async {
+        let previous = _shared
+        _shared = nil
+        _ = await pendingBuffer.drain()
+        TraceFilterSnapshot.shared.reset()
+        await previous?.shutdown()
     }
 
     // MARK: - Properties
 
-    /// 로그 목적지 목록
-    private var destinations: [any TraceDestination] = []
+    private let router: TraceRouter
 
-    /// 설정
-    private var configuration: TraceKitConfiguration
+    /// 불변 개인정보 경계 — 프로세스 수명 동안 바뀌지 않는다.
+    public nonisolated let privacyBoundary: TracePrivacyBoundary
 
-    /// 로그 버퍼
-    private var buffer: TraceBuffer?
+    private var configuration: TraceRuntimeConfiguration
 
-    /// 샘플러
-    private var sampler: TraceSampler?
+    private let screenContexts = ScreenContextStore()
 
-    /// 정제기
-    private var sanitizer: TraceSanitizer?
-
-    /// 사용자 컨텍스트 제공자
     private var contextProvider: (any UserContextProvider)?
 
-    /// 크래시 로그 보존기
     private var crashPreserver: CrashTracePreserver?
 
-    /// 성능 추적기
-    public private(set) var tracer: PerformanceTracer
+    private var userContext: UserContext?
+
+    private var configurationTask: Task<Void, Never>?
+
+    /// 이 인스턴스가 공유 인스턴스인지 — 필터 스냅샷 갱신 여부를 가른다.
+    private var ownsFilterSnapshot: Bool
 
     // MARK: - Init
 
-    public init(configuration: TraceKitConfiguration = .default) {
+    init(
+        router: TraceRouter,
+        privacyPolicy: TracePrivacyPolicy,
+        configuration: TraceRuntimeConfiguration,
+        contextProvider: (any UserContextProvider)? = nil,
+        crashPreserver: CrashTracePreserver? = nil,
+        ownsFilterSnapshot: Bool = false
+    ) {
+        self.router = router
+        privacyBoundary = TracePrivacyBoundary(policy: privacyPolicy)
         self.configuration = configuration
-        sampler = TraceSampler(policy: SamplingPolicy(defaultRate: configuration.sampleRate))
-        sanitizer = configuration.isSanitizingEnabled ? DefaultTraceSanitizer() : nil
-        tracer = PerformanceTracer()
+        self.contextProvider = contextProvider
+        self.crashPreserver = crashPreserver
+        self.ownsFilterSnapshot = ownsFilterSnapshot
     }
 
-    // MARK: - Configuration
+    deinit {
+        configurationTask?.cancel()
+    }
 
-    /// 설정 업데이트
+    // MARK: - 로깅
+
+    /// 로그 1건을 파이프라인에 넣는다.
     ///
-    /// 런타임에 TraceKit의 동작을 동적으로 변경합니다.
-    /// - Remote Config를 통한 원격 제어
-    /// - A/B 테스트 및 긴급 디버깅 모드 활성화
-    /// - 프로덕션 환경에서 로그 레벨 조정
-    ///
-    /// - Parameter newConfiguration: 적용할 새로운 설정
-    public func configure(_ newConfiguration: TraceKitConfiguration) async {
-        let oldConfiguration = configuration
-        configuration = newConfiguration
-
-        if newConfiguration.isSanitizingEnabled, sanitizer == nil {
-            sanitizer = DefaultTraceSanitizer()
-        }
-
-        // 기존 level/category 규칙은 유지하고 기본 비율만 갱신
-        let currentSamplingPolicy = sampler?.policy
-        let newSamplingPolicy = SamplingPolicy(
-            defaultRate: newConfiguration.sampleRate,
-            ratesByLevel: currentSamplingPolicy?.ratesByLevel ?? [:],
-            ratesByCategory: currentSamplingPolicy?.ratesByCategory ?? [:],
-            alwaysIncludeLevels: currentSamplingPolicy?.alwaysIncludeLevels ?? [.error, .fatal]
-        )
-        sampler = TraceSampler(policy: newSamplingPolicy)
-
-        // 버퍼 정책 업데이트
-        if let buffer {
-            await buffer.updateConfiguration(
-                maxSize: newConfiguration.bufferSize,
-                flushInterval: newConfiguration.flushInterval
-            )
-        }
-
-        // 설정 변경 로깅
-        await info(
-            "TraceKit 설정 업데이트 완료",
-            category: "Configuration",
-            metadata: [
-                "old_min_level": AnyCodable(oldConfiguration.minLevel.name),
-                "new_min_level": AnyCodable(newConfiguration.minLevel.name),
-                "old_sample_rate": AnyCodable(oldConfiguration.sampleRate),
-                "new_sample_rate": AnyCodable(newConfiguration.sampleRate),
-                "old_sanitizer": AnyCodable(oldConfiguration.isSanitizingEnabled),
-                "new_sanitizer": AnyCodable(newConfiguration.isSanitizingEnabled),
-            ]
-        )
-    }
-
-    /// Destination 추가
-    public func addDestination(_ destination: any TraceDestination) {
-        destinations.append(destination)
-    }
-
-    /// Destination 제거
-    public func removeDestination(identifier: String) {
-        // 즉시 비활성화해 이후 로그 fan-out에서 빠지게 하고,
-        // 뒤에서 실제 배열에서도 정리한다.
-        configuration.disabledDestinations.insert(identifier)
-
-        Task { @TraceKitActor in
-            var remainingDestinations: [any TraceDestination] = []
-            remainingDestinations.reserveCapacity(destinations.count)
-
-            for destination in destinations {
-                let currentIdentifier = await destination.identifier
-                if currentIdentifier != identifier {
-                    remainingDestinations.append(destination)
-                }
-            }
-
-            destinations = remainingDestinations
-        }
-    }
-
-    /// 버퍼 설정
-    public func setBuffer(_ buffer: TraceBuffer) async {
-        await buffer.startAutoFlush { [weak self] messages in
-            await self?.dispatchToDestinations(messages)
-        }
-        self.buffer = buffer
-    }
-
-    /// 샘플러 설정
-    public func setSampler(_ sampler: TraceSampler) {
-        self.sampler = sampler
-    }
-
-    /// 정제기 설정
-    public func setSanitizer(_ sanitizer: TraceSanitizer) {
-        self.sanitizer = sanitizer
-    }
-
-    /// 컨텍스트 제공자 설정
-    public func setContextProvider(_ provider: any UserContextProvider) {
-        contextProvider = provider
-    }
-
-    /// 크래시 보존기 설정
-    public func setCrashPreserver(_ preserver: CrashTracePreserver) {
-        crashPreserver = preserver
-    }
-
-    /// PerformanceTracer를 TraceKit 로그 파이프라인에 연결
-    ///
-    /// PerformanceTracer의 span 완료 로그가 TraceKit의 모든 Destination으로 전송되도록 합니다.
-    /// - Note: `TraceKitBuilder.buildAsShared()` 에서 자동으로 호출됩니다.
-    public func connectTracerToLogging() async {
-        // nonisolated context에서 self를 캡처하기 위해 먼저 참조를 저장
-        let traceKitInstance = self
-
-        await tracer.setLogHandler { level, message, category, metadata in
-            // PerformanceTracer의 로그를 TraceKit 파이프라인으로 전달
-            // 특정 TraceKit 인스턴스에 연결 (shared 아님)
-            await traceKitInstance.log(
-                level: level,
-                message,
-                category: category,
-                metadata: metadata,
-                file: "PerformanceTracer.swift",
-                function: "endSpan(id:metadata:)",
-                line: 50
-            )
-        }
-    }
-
-    // MARK: - Logging Methods
-
-    /// 로그 출력
+    /// `message`는 레벨·카테고리 필터를 통과한 뒤에만 평가됩니다.
     public func log(
         level: TraceLevel,
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
-        // 레벨 필터링
-        guard level >= configuration.minLevel else { return }
+        guard passesFilter(level: level, category: category) else { return }
 
-        // 카테고리 필터링
-        if let enabledCategories = configuration.enabledCategories,
-           !enabledCategories.contains(category)
-        {
-            return
-        }
-
-        // 메시지 생성 (lazy evaluation)
-        var logMessage = TraceMessage(
+        let traceMessage = TraceMessage(
             level: level,
             message: message(),
             category: category,
+            contextID: contextID,
             metadata: metadata,
             file: file,
             function: function,
             line: line
         )
-
-        // 샘플링
-        if let sampler = sampler, !sampler.shouldLog(logMessage) {
-            return
-        }
-
-        // 사용자 컨텍스트 추가
-        if let contextProvider = contextProvider {
-            let context = await contextProvider.currentContext()
-            logMessage = logMessage.withUserContext(context)
-        }
-
-        // 정제 (민감정보 마스킹)
-        if configuration.isSanitizingEnabled, let sanitizer = sanitizer {
-            logMessage = sanitizer.sanitize(logMessage)
-        }
-
-        // 크래시 보존
-        if let crashPreserver = crashPreserver {
-            await crashPreserver.record(logMessage)
-        }
-
-        // 버퍼링 또는 즉시 출력
-        if let buffer = buffer {
-            await buffer.append(logMessage)
-        } else {
-            await dispatchToDestinations([logMessage])
-        }
+        await submit(traceMessage)
     }
 
-    // MARK: - Convenience Methods
+    /// 이미 만들어진 메시지를 파이프라인에 넣는다 (pending replay 경로).
+    func submit(_ message: TraceMessage) async {
+        guard passesFilter(level: message.level, category: message.category) else { return }
+
+        var enriched = message
+        if let context = await resolveUserContext() {
+            enriched = enriched.withUserContext(context)
+        }
+
+        let sanitized = privacyBoundary.sanitize(enriched)
+
+        if privacyBoundary.allowsPersistence, let crashPreserver {
+            await crashPreserver.record(sanitized)
+        }
+
+        await router.dispatch(.log(sanitized))
+    }
 
     public func verbose(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .verbose,
-            message(),
-            category: category,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line
+            level: .verbose, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
         )
     }
 
     public func debug(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .debug,
-            message(),
-            category: category,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line
+            level: .debug, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
         )
     }
 
     public func info(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .info,
-            message(),
-            category: category,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line
+            level: .info, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
         )
     }
 
     public func warning(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .warning,
-            message(),
-            category: category,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line
+            level: .warning, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
         )
     }
 
     public func error(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .error,
-            message(),
-            category: category,
-            metadata: metadata,
-            file: file,
-            function: function,
-            line: line
+            level: .error, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
         )
     }
 
     public func fatal(
         _ message: @autoclosure @Sendable () -> String,
         category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
         await log(
-            level: .fatal,
-            message(),
+            level: .fatal, message(), category: category, contextID: contextID,
+            metadata: metadata, file: file, function: function, line: line
+        )
+    }
+
+    // MARK: - 에러
+
+    /// 에러를 타입 그대로 에러 채널에 기록한다.
+    ///
+    /// - Important: 스택은 이 호출 지점 기준입니다. throw-site 스택이 필요하면
+    ///   오류 생성 시점에 stack snapshot을 `metadata`로 직접 담으세요.
+    public func record(
+        _ error: any Error,
+        severity: TraceLevel = .error,
+        category: String = "Default",
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue] = [:],
+        file: String = #file,
+        function: String = #function,
+        line: Int = #line
+    ) async {
+        let traceError = TraceError(
+            error: error,
+            severity: severity,
             category: category,
-            metadata: metadata,
+            contextID: contextID,
+            metadata: await enriched(metadata, contextID: contextID),
+            file: file,
+            function: function,
+            line: line
+        )
+        await dispatch(.error(traceError))
+    }
+
+    // MARK: - 분석 이벤트
+
+    /// 분석 이벤트를 기록한다. 같은 scene의 현재 화면이 `screen` 키로 자동 주입된다.
+    public func track(
+        _ name: String,
+        contextID: TraceContextID? = nil,
+        properties: [String: TraceMetadataValue] = [:]
+    ) async {
+        let event = TraceEvent(
+            name: name,
+            contextID: contextID,
+            properties: await enriched(properties, contextID: contextID)
+        )
+        await dispatch(.event(event))
+    }
+
+    /// 화면 진입을 기록한다.
+    ///
+    /// 같은 `contextID` 범위에서 직전 화면을 계산해 첨부하고,
+    /// 이후 이벤트·에러에 `screen` 값을 자동 주입할 수 있도록 현재 화면을 갱신합니다.
+    /// breadcrumb용 로그도 함께 남기므로 벤더 자동 화면 수집을 꺼도 크래시 타임라인이 유지됩니다.
+    public func trackScreen(
+        _ name: String,
+        contextID: TraceContextID? = nil,
+        screenClass: String? = nil,
+        isSensitive: Bool = false,
+        properties: [String: TraceMetadataValue] = [:],
+        file: String = #file,
+        function: String = #function,
+        line: Int = #line
+    ) async {
+        let previousScreen = await screenContexts.setCurrentScreen(name, for: contextID)
+
+        let screen = TraceScreenView(
+            contextID: contextID,
+            name: name,
+            screenClass: screenClass,
+            previousScreen: previousScreen,
+            isSensitive: isSensitive,
+            properties: properties
+        )
+        await dispatch(.screenView(screen))
+
+        await log(
+            level: .info,
+            "화면 진입: \(name)",
+            category: "Screen",
+            contextID: contextID,
             file: file,
             function: function,
             line: line
         )
     }
 
-    // MARK: - Performance Tracing
+    // MARK: - 사용자 컨텍스트
 
-    /// 성능 측정 시작
-    public func startSpan(name: String, parentId: UUID? = nil) async -> UUID {
-        await tracer.startSpan(name: name, parentId: parentId)
+    /// 사용자 컨텍스트를 변경하고 user-context 채널에 1회 동기화한다.
+    ///
+    /// 컨텍스트 변경은 이벤트입니다. 로그 1건마다 벤더 SDK에 재설정하지 않습니다(M-3).
+    ///
+    /// - `id`가 nil이고 `attributes`가 비면 **로그아웃** — nil을 전파하고 로컬 userId도 지웁니다.
+    /// - `id`가 nil이고 `attributes`가 있으면 **속성만 갱신** — 기존 userId를 유지합니다.
+    ///   userId를 지우면서 속성을 남기려면 로그아웃 후 다시 호출하세요.
+    public func setUser(
+        id: String?,
+        attributes: [String: TraceMetadataValue] = [:]
+    ) async {
+        if id == nil, attributes.isEmpty {
+            // 로그아웃 — provider가 자체 userId 상태를 들고 있어도 로컬 컨텍스트에서는 지운다.
+            // userId 진실 공급원이 이원화되는 것을 막는다.
+            var context = await contextProvider?.currentContext()
+            context?.userId = nil
+            userContext = context
+            await dispatch(.userContext(nil))
+            return
+        }
+
+        var context = await resolveUserContext() ?? .minimal()
+        if let id {
+            context.userId = id
+        }
+        context.customAttributes.merge(attributes) { _, updated in updated }
+        userContext = context
+
+        await dispatch(.userContext(context))
     }
 
-    /// 성능 측정 종료
-    public func endSpan(id: UUID, metadata: [String: AnyCodable] = [:]) async {
-        await tracer.endSpan(id: id, metadata: metadata)
+    /// 현재 사용자 컨텍스트 (정제 전 원본)
+    public var currentUserContext: UserContext? { userContext }
+
+    // MARK: - 화면 컨텍스트 수명주기
+
+    /// scene 종료 시 해당 화면 컨텍스트를 정리한다.
+    ///
+    /// `UIScene.didDisconnectNotification` 등 scene 해제 시점에 호출하지 않으면
+    /// 장기 실행 multi-window 사용에서 컨텍스트 저장소가 무한 성장합니다.
+    /// 레퍼런스 배선은 데모의 `ScreenTracking+SwiftUI.swift` 참조.
+    public func removeScreenContext(for contextID: TraceContextID) async {
+        await screenContexts.removeContext(contextID)
     }
 
-    /// 측정 블록 실행
+    // MARK: - 성능 스팬
+
+    /// 블록 실행 시간을 스팬 lifecycle로 측정한다.
+    ///
+    /// 어댑터는 `spanStarted`에서 벤더 native handle을 열고 `spanEnded`에서 닫습니다.
+    /// 성공·throw·취소 모든 경로에서 종료가 정확히 한 번 전달됩니다.
+    @discardableResult
     public func measure<T: Sendable>(
         name: String,
-        parentId: UUID? = nil,
-        operation: @Sendable () async throws -> T
-    ) async rethrows -> T {
-        try await tracer.measure(name: name, parentId: parentId, operation: operation)
-    }
-
-    // MARK: - Crash Recovery
-
-    /// 크래시 로그 복구
-    public func recoverCrashLogs() async -> [TraceMessage]? {
-        guard let crashPreserver = crashPreserver else { return nil }
-        return try? await crashPreserver.recover()
-    }
-
-    /// 크래시 로그 정리
-    public func clearCrashLogs() async {
-        try? await crashPreserver?.clear()
-    }
-
-    // MARK: - Flush
-
-    /// 버퍼 플러시
-    public func flush() async {
-        guard let buffer = buffer else { return }
-        let messages = await buffer.flush()
-        await dispatchToDestinations(messages)
-    }
-
-    // MARK: - Private
-
-    private func dispatchToDestinations(_ messages: [TraceMessage]) async {
-        guard !messages.isEmpty else { return }
-
-        for destination in destinations {
-            let identifier = await destination.identifier
-
-            // 비활성화된 destination 스킵
-            if configuration.disabledDestinations.contains(identifier) {
-                continue
-            }
-
-            await destination.flush(messages)
-        }
-    }
-}
-
-// MARK: - Static Fire-and-Forget API
-
-public extension TraceKit {
-    /// 정적 로그 출력 (Fire-and-Forget)
-    /// - Note: await 없이 호출 가능. 내부적으로 Task를 생성하여 비동기 처리
-    nonisolated static func log(
-        level: TraceLevel,
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
+        category: String = "Performance",
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue] = [:],
         file: String = #file,
         function: String = #function,
-        line: Int = #line
-    ) {
-        let capturedMessage = message()
-        Task { @TraceKitActor in
-            await shared.log(
-                level: level,
-                capturedMessage,
-                category: category,
-                metadata: metadata,
+        line: Int = #line,
+        operation: @Sendable () async throws -> T
+    ) async rethrows -> T {
+        let started = TraceSpanStarted(
+            name: name,
+            category: category,
+            contextID: contextID,
+            metadata: metadata
+        )
+        await dispatch(.spanStarted(started))
+
+        do {
+            let result = try await operation()
+            await endSpan(started, status: .success, file: file, function: function, line: line)
+            return result
+        } catch {
+            let status: TraceSpanStatus =
+                (error is CancellationError || Task.isCancelled) ? .cancelled : .failure
+            await endSpan(
+                started,
+                status: status,
+                extra: ["error": .string(String(describing: type(of: error)))],
                 file: file,
                 function: function,
                 line: line
             )
+            throw error
         }
     }
 
-    /// 정적 verbose 로그 (Fire-and-Forget)
-    nonisolated static func verbose(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .verbose, message(), category: category, metadata: metadata, file: file, function: function, line: line)
+    /// 수동 스팬 시작 — `measure`로 감쌀 수 없는 경계에서 사용한다.
+    public func startSpan(
+        name: String,
+        category: String = "Performance",
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue] = [:]
+    ) async -> TraceSpanStarted {
+        let started = TraceSpanStarted(
+            name: name,
+            category: category,
+            contextID: contextID,
+            metadata: metadata
+        )
+        await dispatch(.spanStarted(started))
+        return started
     }
 
-    /// 정적 debug 로그 (Fire-and-Forget)
-    nonisolated static func debug(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .debug, message(), category: category, metadata: metadata, file: file, function: function, line: line)
-    }
-
-    /// 정적 info 로그 (Fire-and-Forget)
-    nonisolated static func info(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .info, message(), category: category, metadata: metadata, file: file, function: function, line: line)
-    }
-
-    /// 정적 warning 로그 (Fire-and-Forget)
-    nonisolated static func warning(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .warning, message(), category: category, metadata: metadata, file: file, function: function, line: line)
-    }
-
-    /// 정적 error 로그 (Fire-and-Forget)
-    nonisolated static func error(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .error, message(), category: category, metadata: metadata, file: file, function: function, line: line)
-    }
-
-    /// 정적 fatal 로그 (Fire-and-Forget)
-    nonisolated static func fatal(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        metadata: [String: AnyCodable]? = nil,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        log(level: .fatal, message(), category: category, metadata: metadata, file: file, function: function, line: line)
-    }
-}
-
-// MARK: - Improved Metadata API (Variadic Parameters)
-
-/// Variadic Parameters를 사용한 개선된 metadata API
-///
-/// 이 extension은 metadata 전달 시 `AnyCodable` 래핑을 자동화하여
-/// 개발자 경험을 크게 향상시킵니다.
-///
-/// ## 사용 예시
-/// ```swift
-/// // Before (기존 방식)
-/// await TraceKit.async.info(
-///     "API 호출 성공",
-///     category: "Network",
-///     metadata: [
-///         "statusCode": AnyCodable(200),
-///         "url": AnyCodable("https://...")
-///     ]
-/// )
-///
-/// // After (개선된 방식)
-/// await TraceKit.async.info(
-///     "API 호출 성공",
-///     category: "Network",
-///     ("statusCode", 200),
-///     ("url", "https://...")
-/// )
-/// ```
-///
-/// ## 장점
-/// - 45% 코드 감소
-/// - 50% 타이핑 시간 절약
-/// - 가독성 대폭 향상
-/// - 100% 하위 호환성 (기존 API 유지)
-public extension TraceKit {
-    // MARK: - Async API with Variadic Parameters
-    
-    /// Verbose 로그 (Variadic Parameters)
-    func verbose(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
+    /// 수동 스팬 종료
+    public func endSpan(
+        _ started: TraceSpanStarted,
+        status: TraceSpanStatus = .success,
+        extra: [String: TraceMetadataValue] = [:],
         file: String = #file,
         function: String = #function,
         line: Int = #line
     ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await verbose(
-            message(),
-            category: category,
-            metadata: dict,
+        let ended = TraceSpanEnded(id: started.id, status: status, metadata: extra)
+        await dispatch(.spanEnded(ended))
+
+        // 로컬 가시성용 breadcrumb. 어댑터는 이 문자열을 파싱하지 않는다 —
+        // 성능 데이터는 spanStarted/spanEnded 구조체로만 전달된다(C-3).
+        let durationMs = Double(
+            ended.monotonicEndNanoseconds &- started.monotonicStartNanoseconds
+        ) / 1_000_000
+
+        await log(
+            level: .debug,
+            "▶ [\(started.name)] completed in \(String(format: "%.2f", durationMs))ms",
+            category: started.category,
+            contextID: started.contextID,
+            metadata: [
+                "span_id": .string(started.id.uuidString),
+                "span_name": .string(started.name),
+                "duration_ms": .double(durationMs),
+                "status": .string(status.rawValue),
+            ],
             file: file,
             function: function,
             line: line
         )
     }
-    
-    /// Debug 로그 (Variadic Parameters)
-    func debug(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await debug(
-            message(),
-            category: category,
-            metadata: dict,
-            file: file,
-            function: function,
-            line: line
-        )
+
+    // MARK: - OS 진단
+
+    /// MetricKit 등 진단 source가 정규화한 payload를 진단 채널로 보낸다.
+    public func record(_ diagnostic: TraceDiagnostic) async {
+        await dispatch(.diagnostic(diagnostic))
     }
-    
-    /// Info 로그 (Variadic Parameters)
-    func info(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await info(
-            message(),
-            category: category,
-            metadata: dict,
-            file: file,
-            function: function,
-            line: line
-        )
+
+    // MARK: - 설정
+
+    /// 런타임 설정을 검증 후 적용한다.
+    ///
+    /// 검증에 실패하면 마지막 정상 설정을 유지하고 로컬 진단 로그만 남깁니다.
+    @discardableResult
+    public func configure(_ candidate: TraceRuntimeConfiguration) async -> Bool {
+        let registered = await router.registeredIdentifiers
+
+        switch candidate.validated(againstRegistered: registered) {
+        case let .success(normalized):
+            configuration = normalized
+            if ownsFilterSnapshot {
+                TraceFilterSnapshot.shared.update(
+                    minimumLevel: normalized.minimumLevel,
+                    enabledCategories: normalized.enabledCategories
+                )
+            }
+            await router.apply(normalized)
+            return true
+
+        case let .failure(error):
+            await log(
+                level: .warning,
+                "런타임 설정을 적용하지 않았습니다: \(error)",
+                category: "Configuration",
+                metadata: ["reason": .string(String(describing: error))]
+            )
+            return false
+        }
     }
-    
-    /// Warning 로그 (Variadic Parameters)
-    func warning(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await warning(
-            message(),
-            category: category,
-            metadata: dict,
-            file: file,
-            function: function,
-            line: line
-        )
+
+    /// 현재 적용 중인 런타임 설정
+    public var runtimeConfiguration: TraceRuntimeConfiguration { configuration }
+
+    /// provider 스트림을 구독해 설정 변경을 반영한다.
+    func startObserving(_ provider: any TraceConfigProvider) {
+        configurationTask?.cancel()
+        configurationTask = Task { [weak self] in
+            let stream = await provider.configurations()
+            for await candidate in stream {
+                guard let self else { return }
+                await self.configure(candidate)
+            }
+        }
     }
-    
-    /// Error 로그 (Variadic Parameters)
-    func error(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await error(
-            message(),
-            category: category,
-            metadata: dict,
-            file: file,
-            function: function,
-            line: line
-        )
+
+    // MARK: - 크래시 복구
+
+    /// 크래시 시그널 핸들러 설치 (명시적 옵트인)
+    public func installSignalHandlers() async {
+        await crashPreserver?.installSignalHandlers()
     }
-    
-    /// Fatal 로그 (Variadic Parameters)
-    func fatal(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) async {
-        let dict = Self.convertToMetadata(metadata)
-        await fatal(
-            message(),
-            category: category,
-            metadata: dict,
-            file: file,
-            function: function,
-            line: line
-        )
+
+    /// 직전 실행에서 보존된 로그 복구
+    public func recoverCrashLogs() async -> [TraceMessage]? {
+        guard let crashPreserver else { return nil }
+        return try? await crashPreserver.recover()
     }
-    
-    // MARK: - Static Fire-and-Forget API with Variadic Parameters
-    
-    /// 정적 verbose 로그 (Variadic Parameters)
-    nonisolated static func verbose(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        verbose(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    /// 보존된 크래시 로그 삭제
+    public func clearCrashLogs() async {
+        try? await crashPreserver?.clear()
     }
-    
-    /// 정적 debug 로그 (Variadic Parameters)
-    nonisolated static func debug(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        debug(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    // MARK: - Flush / Shutdown
+
+    /// 버퍼된 로그를 내보내고 모든 전달이 끝날 때까지 기다린다.
+    public func flush() async {
+        await router.flushAll()
     }
-    
-    /// 정적 info 로그 (Variadic Parameters)
-    nonisolated static func info(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        info(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    /// 타이머·구독을 정리하고 남은 데이터를 내보낸다.
+    public func shutdown() async {
+        configurationTask?.cancel()
+        configurationTask = nil
+        await router.shutdown()
     }
-    
-    /// 정적 warning 로그 (Variadic Parameters)
-    nonisolated static func warning(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        warning(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    // MARK: - Private
+
+    private func passesFilter(level: TraceLevel, category: String) -> Bool {
+        guard level >= configuration.minimumLevel else { return false }
+        guard let enabledCategories = configuration.enabledCategories else { return true }
+        return enabledCategories.contains(category)
     }
-    
-    /// 정적 error 로그 (Variadic Parameters)
-    nonisolated static func error(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        error(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    private func dispatch(_ signal: TraceSignal) async {
+        guard let sanitized = privacyBoundary.sanitize(signal) else { return }
+        await router.dispatch(sanitized)
     }
-    
-    /// 정적 fatal 로그 (Variadic Parameters)
-    nonisolated static func fatal(
-        _ message: @autoclosure @Sendable () -> String,
-        category: String = "Default",
-        _ metadata: (String, Any)...,
-        file: String = #file,
-        function: String = #function,
-        line: Int = #line
-    ) {
-        let dict = convertToMetadata(metadata)
-        fatal(message(), category: category, metadata: dict, file: file, function: function, line: line)
+
+    /// 같은 scene의 현재 화면을 `screen` 키로 주입한다.
+    ///
+    /// 호출부가 직접 넣은 `screen` 값이 있으면 그것을 우선합니다.
+    private func enriched(
+        _ properties: [String: TraceMetadataValue],
+        contextID: TraceContextID?
+    ) async -> [String: TraceMetadataValue] {
+        guard properties["screen"] == nil,
+              let screen = await screenContexts.currentScreen(for: contextID)
+        else { return properties }
+
+        var result = properties
+        result["screen"] = .string(screen)
+        return result
     }
-    
-    // MARK: - Helper
-    
-    /// Variadic tuples를 [String: AnyCodable]로 변환
-    nonisolated private static func convertToMetadata(_ metadata: [(String, Any)]) -> [String: AnyCodable]? {
-        guard !metadata.isEmpty else { return nil }
-        return Dictionary(
-            metadata.map { ($0, AnyCodable($1)) },
-            uniquingKeysWith: { _, lastValue in lastValue }
-        )
+
+    private func resolveUserContext() async -> UserContext? {
+        if let userContext { return userContext }
+        guard let contextProvider else { return nil }
+
+        let context = await contextProvider.currentContext()
+        userContext = context
+        return context
+    }
+
+    private func replayPendingOperations() async {
+        let (operations, droppedCount) = await Self.pendingBuffer.drain()
+        guard !operations.isEmpty || droppedCount > 0 else { return }
+
+        if droppedCount > 0 {
+            await log(
+                level: .warning,
+                "초기화 전 대기 버퍼 상한 초과로 \(droppedCount)건을 버렸습니다",
+                category: "TraceKit",
+                metadata: ["dropped_count": .int(droppedCount)]
+            )
+        }
+
+        for operation in operations {
+            switch operation {
+            case let .log(message):
+                await submit(message)
+            case let .error(traceError):
+                await dispatch(.error(traceError))
+            case let .event(name, contextID, properties):
+                await track(name, contextID: contextID, properties: properties)
+            case let .screenView(name, contextID, screenClass, isSensitive, properties):
+                await trackScreen(
+                    name,
+                    contextID: contextID,
+                    screenClass: screenClass,
+                    isSensitive: isSensitive,
+                    properties: properties
+                )
+            case let .userContext(id, attributes):
+                await setUser(id: id, attributes: attributes)
+            case let .diagnostic(diagnostic):
+                await record(diagnostic)
+            }
+        }
     }
 }

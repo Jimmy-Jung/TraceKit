@@ -180,7 +180,7 @@ struct DefaultTraceSanitizerTests {
             level: .error,
             message: "Error for user@test.com",
             category: "Network",
-            metadata: ["key": AnyCodable("value")],
+            metadata: ["key": .string("value")],
             file: "/path/to/file.swift",
             function: "myFunc",
             line: 99
@@ -209,16 +209,16 @@ struct DefaultTraceSanitizerTests {
             osVersion: "26.0",
             deviceModel: "iPhone",
             environment: .production,
-            customAttributes: ["contact": AnyCodable("owner@example.com")]
+            customAttributes: ["contact": .string("owner@example.com")]
         )
         let message = TraceMessage(
             level: .info,
             message: "safe message",
             category: "Auth",
             metadata: [
-                "email": AnyCodable("metadata@example.com"),
-                "nested": AnyCodable(["password": "password=secret123"]),
-                "metadata-key@example.com": AnyCodable(true),
+                "email": .string("metadata@example.com"),
+                "nested": .dictionary(["password": .string("password=secret123")]),
+                "metadata-key@example.com": .bool(true),
             ],
             userContext: context,
             file: #file,
@@ -230,14 +230,17 @@ struct DefaultTraceSanitizerTests {
         let sanitized = sanitizer.sanitize(message)
 
         // Then
-        #expect(sanitized.metadata?["email"]?.value as? String == "[EMAIL_REDACTED]")
+        #expect(sanitized.metadata?["email"] == .string("[EMAIL_REDACTED]"))
 
-        let nested = try #require(sanitized.metadata?["nested"]?.value as? [String: Any])
-        #expect(nested["password"] as? String == "[PASSWORD_REDACTED]")
+        guard case let .dictionary(nested) = try #require(sanitized.metadata?["nested"]) else {
+            Issue.record("nested 값이 dictionary가 아닙니다")
+            return
+        }
+        #expect(nested["password"] == .string("[PASSWORD_REDACTED]"))
         #expect(sanitized.userContext?.userId == "[EMAIL_REDACTED]")
-        #expect(sanitized.userContext?.customAttributes["contact"]?.value as? String == "[EMAIL_REDACTED]")
+        #expect(sanitized.userContext?.customAttributes["contact"] == .string("[EMAIL_REDACTED]"))
         #expect(sanitized.userContext?.sessionId == "safe-session")
-        #expect(sanitized.metadata?["[EMAIL_REDACTED]"]?.value as? Bool == true)
+        #expect(sanitized.metadata?["[EMAIL_REDACTED]"] == .bool(true))
 
         let json = JSONTraceFormatter().format(sanitized)
         #expect(!json.contains("metadata@example.com"))

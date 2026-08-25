@@ -178,7 +178,7 @@ struct PrettyTraceFormatterTests {
             level: .info,
             message: "Test",
             category: "Test",
-            metadata: ["key": AnyCodable("value")],
+            metadata: ["key": .string("value")],
             file: #file,
             function: #function,
             line: #line
@@ -245,7 +245,7 @@ struct PrettyTraceFormatterTests {
             level: .debug,
             message: "Debug",
             category: "Test",
-            metadata: ["key": AnyCodable("value")],
+            metadata: ["key": .string("value")],
             file: "/path/to/File.swift",
             function: "func",
             line: 10

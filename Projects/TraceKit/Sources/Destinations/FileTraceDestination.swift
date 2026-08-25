@@ -1,91 +1,71 @@
 // FileTraceDestination.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
 /// 파일 출력 로그 목적지
-/// - Note: 로그를 파일에 저장하여 추후 분석/업로드 가능
-public actor FileTraceDestination: TraceDestination {
-    public let identifier: String = "file"
+///
+/// TraceKit이 직접 I/O를 소유하는 유일한 로그 목적지입니다.
+/// 디스크 쓰기 횟수를 줄이기 위한 내부 라인 버퍼를 가지며,
+/// ``flush()``에서 남은 내용을 강제로 기록합니다.
+public actor FileTraceDestination: TraceLogDestination {
+    public nonisolated let identifier: String
 
-    public var minLevel: TraceLevel
-    public var isEnabled: Bool
-
-    /// 로그 포맷터
     private let formatter: TraceFormatter
-
-    /// 파일 관리자
     private let fileManager: TraceFileManager
 
-    /// 내부 버퍼
-    private var buffer: [String] = []
+    /// 디스크 쓰기 전 모아 두는 라인 버퍼
+    private var lines: [String] = []
 
-    /// 버퍼 플러시 크기
-    private let bufferSize: Int
+    /// 이 개수에 도달하면 즉시 디스크에 기록한다.
+    private let writeThreshold: Int
 
-    /// 자동 정리 시작 여부
     private var didStartAutoCleanup = false
 
     public init(
-        minLevel: TraceLevel = .verbose,
-        isEnabled: Bool = true,
+        identifier: String = "file",
         formatter: TraceFormatter = JSONTraceFormatter(),
         fileManager: TraceFileManager,
-        bufferSize: Int = 10
+        writeThreshold: Int = 10
     ) {
-        self.minLevel = minLevel
-        self.isEnabled = isEnabled
+        self.identifier = identifier
         self.formatter = formatter
         self.fileManager = fileManager
-        self.bufferSize = bufferSize
+        self.writeThreshold = max(writeThreshold, 1)
     }
 
     public func log(_ message: TraceMessage) async {
         await startAutoCleanupIfNeeded()
-        guard shouldLog(message) else { return }
 
-        let formattedMessage = formatter.format(message)
-        buffer.append(formattedMessage)
+        lines.append(formatter.format(message))
 
-        if buffer.count >= bufferSize {
-            await flushBuffer()
-        }
+        guard lines.count >= writeThreshold else { return }
+        await writeBufferedLines()
     }
 
-    public func flush(_ messages: [TraceMessage]) async {
+    public func flush() async {
         await startAutoCleanupIfNeeded()
-        for message in messages {
-            if shouldLog(message) {
-                let formattedMessage = formatter.format(message)
-                buffer.append(formattedMessage)
-            }
-        }
-        await flushBuffer()
+        await writeBufferedLines()
     }
 
-    /// 버퍼를 파일에 쓰기
-    private func flushBuffer() async {
-        guard !buffer.isEmpty else { return }
+    /// 대기 중인 라인 수 — 테스트 검증용
+    public var pendingLineCount: Int { lines.count }
 
-        let linesToWrite = buffer
-        buffer.removeAll()
+    // MARK: - Private
 
-        let content = linesToWrite.joined(separator: "\n") + "\n"
+    private func writeBufferedLines() async {
+        guard !lines.isEmpty else { return }
+
+        let content = lines.joined(separator: "\n") + "\n"
+        lines.removeAll()
 
         do {
             try await fileManager.append(content)
         } catch {
-            // 파일 쓰기 실패 시 콘솔에 출력
-            print("[FileTraceDestination] Failed to write logs: \(error)")
+            fputs("[FileTraceDestination] 로그 파일 기록 실패: \(error)\n", stderr)
         }
-    }
-
-    /// 남은 버퍼 강제 플러시
-    public func forceFlush() async {
-        await startAutoCleanupIfNeeded()
-        await flushBuffer()
     }
 
     private func startAutoCleanupIfNeeded() async {

@@ -98,7 +98,7 @@ struct TraceFileManagerTests {
             baseDirectory: directory,
             retentionPolicy: TraceFileRetentionPolicy(retentionDays: 1)
         )
-        let destination = FileTraceDestination(fileManager: manager, bufferSize: 1)
+        let destination = FileTraceDestination(fileManager: manager, writeThreshold: 1)
         let message = TraceMessage(
             level: .info,
             message: "current",
@@ -109,7 +109,7 @@ struct TraceFileManagerTests {
         )
 
         await destination.log(message)
-        await destination.forceFlush()
+        await destination.flush()
 
         #expect(!FileManager.default.fileExists(atPath: expiredFileURL.path))
         #expect(try await manager.allLogFiles().count == 1)

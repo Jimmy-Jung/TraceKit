@@ -1,7 +1,7 @@
 // UserContext.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
@@ -13,7 +13,9 @@ public enum Environment: String, Codable, Sendable {
 }
 
 /// 사용자 컨텍스트 정보
-/// - Note: 모든 로그에 자동으로 첨부되는 컨텍스트 정보
+///
+/// 변경 시점에만 user-context 채널로 1회 동기화됩니다.
+/// 로그 1건마다 벤더 SDK에 재설정하지 않습니다(M-3).
 public struct UserContext: Codable, Sendable, Equatable {
     /// 로그인한 사용자 ID
     public var userId: String?
@@ -40,7 +42,7 @@ public struct UserContext: Codable, Sendable, Equatable {
     public let environment: Environment
 
     /// 커스텀 속성
-    public var customAttributes: [String: AnyCodable]
+    public var customAttributes: [String: TraceMetadataValue]
 
     public init(
         userId: String? = nil,
@@ -51,7 +53,7 @@ public struct UserContext: Codable, Sendable, Equatable {
         osVersion: String,
         deviceModel: String,
         environment: Environment,
-        customAttributes: [String: AnyCodable] = [:]
+        customAttributes: [String: TraceMetadataValue] = [:]
     ) {
         self.userId = userId
         self.sessionId = sessionId
@@ -64,7 +66,7 @@ public struct UserContext: Codable, Sendable, Equatable {
         self.customAttributes = customAttributes
     }
 
-    /// Dictionary로 변환
+    /// 벤더 SDK 전달용 Dictionary 변환
     public func toDictionary() -> [String: Any] {
         var dict: [String: Any] = [
             "deviceId": deviceId,
@@ -75,18 +77,45 @@ public struct UserContext: Codable, Sendable, Equatable {
             "environment": environment.rawValue,
         ]
 
-        if let userId = userId {
+        if let userId {
             dict["userId"] = userId
         }
 
-        if let sessionId = sessionId {
+        if let sessionId {
             dict["sessionId"] = sessionId
         }
 
         for (key, value) in customAttributes {
-            dict[key] = value.value
+            dict[key] = value.anyValue
         }
 
         return dict
+    }
+}
+
+// MARK: - Fallback
+
+public extension UserContext {
+    /// 컨텍스트 제공자가 없을 때 사용자 정보만 담는 최소 컨텍스트
+    ///
+    /// 디바이스·앱 정보는 `"unknown"`으로 채웁니다.
+    /// 실제 값이 필요하면 ``DefaultUserContextProvider``를 빌더에 주입하세요.
+    static func minimal(
+        userId: String? = nil,
+        sessionId: String? = nil,
+        environment: Environment = .debug,
+        customAttributes: [String: TraceMetadataValue] = [:]
+    ) -> UserContext {
+        UserContext(
+            userId: userId,
+            sessionId: sessionId,
+            deviceId: "unknown",
+            appVersion: "unknown",
+            buildNumber: "unknown",
+            osVersion: "unknown",
+            deviceModel: "unknown",
+            environment: environment,
+            customAttributes: customAttributes
+        )
     }
 }

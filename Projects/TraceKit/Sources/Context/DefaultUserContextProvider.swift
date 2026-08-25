@@ -36,7 +36,7 @@ public actor DefaultUserContextProvider: UserContextProvider {
     }
 
     /// 커스텀 속성 설정
-    public func setAttribute(key: String, value: AnyCodable) {
+    public func setAttribute(key: String, value: TraceMetadataValue) {
         context.customAttributes[key] = value
     }
 

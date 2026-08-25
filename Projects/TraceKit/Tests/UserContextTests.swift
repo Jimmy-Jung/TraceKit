@@ -105,7 +105,7 @@ struct UserContextTests {
             osVersion: "17.0",
             deviceModel: "iPhone",
             environment: .debug,
-            customAttributes: ["plan": AnyCodable("premium")]
+            customAttributes: ["plan": .string("premium")]
         )
 
         // When
@@ -188,7 +188,7 @@ struct UserContextTests {
         )
 
         // When
-        context.customAttributes["newKey"] = AnyCodable("newValue")
+        context.customAttributes["newKey"] = .string("newValue")
 
         // Then
         #expect(context.customAttributes["newKey"] != nil)

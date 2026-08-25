@@ -1,58 +1,55 @@
 // ConsoleTraceDestination.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
 /// 콘솔 출력 로그 목적지
-/// - Note: print/debugPrint를 통한 콘솔 출력
-public actor ConsoleTraceDestination: TraceDestination {
-    public let identifier: String = "console"
+///
+/// 레벨·샘플링 필터는 목적지가 아니라 ``DestinationPolicy``가 담당합니다.
+/// 목적지는 "어떻게 출력하는가"만 압니다(SRP).
+public actor ConsoleTraceDestination: TraceLogDestination {
+    public nonisolated let identifier: String
 
-    public var minLevel: TraceLevel
-    public var isEnabled: Bool
-
-    /// 로그 포맷터
-    private let formatter: TraceFormatter
-
-    /// 출력 스트림 (stdout/stderr)
+    /// 출력 스트림
     public enum OutputStream: Sendable {
         case stdout
         case stderr
-        case auto // error, fatal은 stderr, 나머지는 stdout
+        /// error·fatal은 stderr, 나머지는 stdout
+        case auto
     }
 
+    private let formatter: TraceFormatter
     private let outputStream: OutputStream
 
     public init(
-        minLevel: TraceLevel = .verbose,
-        isEnabled: Bool = true,
+        identifier: String = "console",
         formatter: TraceFormatter = PrettyTraceFormatter.standard,
         outputStream: OutputStream = .auto
     ) {
-        self.minLevel = minLevel
-        self.isEnabled = isEnabled
+        self.identifier = identifier
         self.formatter = formatter
         self.outputStream = outputStream
     }
 
     public func log(_ message: TraceMessage) async {
-        guard shouldLog(message) else { return }
-
-        let formattedMessage = formatter.format(message)
+        let formatted = formatter.format(message)
 
         switch outputStream {
         case .stdout:
-            print(formattedMessage)
+            print(formatted)
         case .stderr:
-            fputs("\(formattedMessage)\n", stderr)
+            fputs("\(formatted)\n", stderr)
         case .auto:
             if message.level >= .error {
-                fputs("\(formattedMessage)\n", stderr)
+                fputs("\(formatted)\n", stderr)
             } else {
-                print(formattedMessage)
+                print(formatted)
             }
         }
     }
+
+    /// 콘솔은 자체 버퍼가 없어 즉시 반환합니다.
+    public func flush() async {}
 }

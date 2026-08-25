@@ -35,7 +35,7 @@ struct TraceMessageTests {
     @Test("TraceMessage에 메타데이터 포함")
     func createTraceMessageWithMetadata() {
         // Given
-        let metadata: [String: AnyCodable] = [
+        let metadata: [String: TraceMetadataValue] = [
             "userId": 123,
             "action": "login",
         ]

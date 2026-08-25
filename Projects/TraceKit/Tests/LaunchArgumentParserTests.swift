@@ -1,339 +1,121 @@
 // LaunchArgumentParserTests.swift
 // TraceKitTests
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 import Testing
 @testable import TraceKit
 
-// MARK: - LaunchArgumentParser Tests
-
+@Suite("LaunchArgumentParser — 런타임 설정 변환")
 struct LaunchArgumentParserTests {
-    // MARK: - Log Level Tests
+    @Test("관련 인자가 없으면 nil")
+    func returnsNilWithoutRelevantArguments() {
+        #expect(LaunchArgumentParser.parse(from: ["app", "-unrelated"]) == nil)
+    }
 
-    @Test("logLevel 인자 파싱", arguments: [
-        (["app", "-logLevel", "DEBUG"], TraceLevel.debug),
-        (["app", "-logLevel", "INFO"], TraceLevel.info),
-        (["app", "-logLevel", "WARNING"], TraceLevel.warning),
-        (["app", "-logLevel", "ERROR"], TraceLevel.error),
-        (["app", "-logLevel", "FATAL"], TraceLevel.fatal),
+    @Test("-logLevel이 최소 레벨을 바꾼다", arguments: [
+        ("VERBOSE", TraceLevel.verbose),
+        ("debug", .debug),
+        ("Info", .info),
+        ("WARN", .warning),
+        ("ERROR", .error),
+        ("FATAL", .fatal),
     ])
-    func parseTraceLevel(arguments: [String], expectedLevel: TraceLevel) {
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config != nil)
-        #expect(config?.minLevel == expectedLevel)
+    func parsesLogLevel(raw: String, expected: TraceLevel) throws {
+        let configuration = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-logLevel", raw])
+        )
+        #expect(configuration.minimumLevel == expected)
     }
 
-    @Test("소문자 logLevel 파싱")
-    func parseLowercaseTraceLevel() {
-        // Given
-        let arguments = ["app", "-logLevel", "debug"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.minLevel == .debug)
+    @Test("-logFilter가 카테고리 목록을 만든다")
+    func parsesCategoryFilter() throws {
+        let configuration = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-logFilter", "Network, Auth ,UI"])
+        )
+        #expect(configuration.enabledCategories == ["Network", "Auth", "UI"])
     }
 
-    // MARK: - Log Filter Tests
+    @Test("-sampleRate가 기본 정책의 샘플링을 바꾸고 범위로 clamp된다")
+    func parsesSampleRateIntoDefaultPolicy() throws {
+        let normal = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-sampleRate", "0.25"])
+        )
+        #expect(normal.defaultPolicy?.sampleRate == 0.25)
 
-    @Test("logFilter 단일 카테고리")
-    func parseSingleCategory() {
-        // Given
-        let arguments = ["app", "-logFilter", "Network"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.enabledCategories == Set(["Network"]))
+        let tooHigh = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-sampleRate", "5"])
+        )
+        #expect(tooHigh.defaultPolicy?.sampleRate == 1.0)
     }
 
-    @Test("logFilter 다중 카테고리")
-    func parseMultipleCategories() {
-        // Given
-        let arguments = ["app", "-logFilter", "Network,Auth,UI"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.enabledCategories == Set(["Network", "Auth", "UI"]))
+    @Test("-bufferSize·-flushInterval이 로그 버퍼링을 만든다")
+    func parsesLogBuffering() throws {
+        let configuration = try #require(
+            LaunchArgumentParser.parse(
+                from: ["app", "-bufferSize", "42", "-flushInterval", "2.5"]
+            )
+        )
+        #expect(configuration.logBuffering == .bounded(maxCount: 42, flushEvery: 2.5))
     }
 
-    @Test("logFilter 공백 처리")
-    func parseFilterWithSpaces() {
-        // Given
-        let arguments = ["app", "-logFilter", "Network, Auth, UI"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.enabledCategories?.contains("Network") == true)
-        #expect(config?.enabledCategories?.contains("Auth") == true)
+    @Test("-disableX 플래그가 비활성 목적지를 모은다")
+    func parsesDisableFlags() throws {
+        let configuration = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-disableConsole", "-disableFile"])
+        )
+        #expect(configuration.disabledDestinationIDs == ["console", "file"])
     }
 
-    // MARK: - Disable Destination Tests
-
-    @Test("disableConsole 파싱")
-    func parseDisableConsole() {
-        // Given
-        let arguments = ["app", "-disableConsole"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.disabledDestinations.contains("console") == true)
+    @Test("-enableX는 비활성 목록에서 제거한다")
+    func enableFlagRemovesFromDisabled() throws {
+        let base = TraceRuntimeConfiguration(disabledDestinationIDs: ["console"])
+        let configuration = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-enableConsole"], base: base)
+        )
+        #expect(configuration.disabledDestinationIDs.isEmpty)
     }
 
-    @Test("disableSentry 파싱")
-    func parseDisableSentry() {
-        // Given
-        let arguments = ["app", "-disableSentry"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.disabledDestinations.contains("sentry") == true)
+    @Test("-disableDestination은 임의 벤더 어댑터도 끌 수 있다")
+    func parsesArbitraryDestinationIdentifier() throws {
+        let configuration = try #require(
+            LaunchArgumentParser.parse(
+                from: ["app", "-disableDestination", "firebase.crashlytics"]
+            )
+        )
+        #expect(configuration.disabledDestinationIDs == ["firebase.crashlytics"])
     }
 
-    @Test("여러 destination 비활성화")
-    func parseMultipleDisables() {
-        // Given
-        let arguments = ["app", "-disableConsole", "-disableSentry", "-disableDatadog"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.disabledDestinations.contains("console") == true)
-        #expect(config?.disabledDestinations.contains("sentry") == true)
-        #expect(config?.disabledDestinations.contains("datadog") == true)
-    }
-
-    // MARK: - Sample Rate Tests
-
-    @Test("sampleRate 파싱")
-    func parseSampleRate() {
-        // Given
-        let arguments = ["app", "-sampleRate", "0.5"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.sampleRate == 0.5)
-    }
-
-    @Test("sampleRate 범위 제한 (상한)")
-    func sampleRateClampedToMax() {
-        // Given
-        let arguments = ["app", "-sampleRate", "1.5"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.sampleRate == 1.0)
-    }
-
-    @Test("sampleRate 범위 제한 (하한)")
-    func sampleRateClampedToMin() {
-        // Given
-        let arguments = ["app", "-sampleRate", "-0.5"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.sampleRate == 0.0)
-    }
-
-    // MARK: - Buffer Size Tests
-
-    @Test("bufferSize 파싱")
-    func parseBufferSize() {
-        // Given
-        let arguments = ["app", "-bufferSize", "50"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.bufferSize == 50)
-    }
-
-    // MARK: - Flush Interval Tests
-
-    @Test("flushInterval 파싱")
-    func parseFlushInterval() {
-        // Given
-        let arguments = ["app", "-flushInterval", "10"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.flushInterval == 10.0)
-    }
-
-    // MARK: - Masking Tests
-
-    @Test("disableMasking 파싱")
-    func parseDisableMasking() {
-        // Given
-        let arguments = ["app", "-disableMasking"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.isSanitizingEnabled == false)
-    }
-
-    @Test("enableMasking 파싱")
-    func parseEnableMasking() {
-        // Given
-        let arguments = ["app", "-enableMasking"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config?.isSanitizingEnabled == true)
-    }
-
-    // MARK: - No Arguments Tests
-
-    @Test("로그 관련 인자 없으면 nil")
-    func noLogArgumentsReturnsNil() {
-        // Given
-        let arguments = ["app", "-someOtherFlag"]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config == nil)
-    }
-
-    @Test("빈 인자 배열은 nil")
-    func emptyArgumentsReturnsNil() {
-        // Given
-        let arguments: [String] = []
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config == nil)
-    }
-
-    // MARK: - Multiple Arguments Tests
-
-    @Test("여러 인자 동시 파싱")
-    func parseMultipleArguments() {
-        // Given
-        let arguments = [
-            "app",
-            "-logLevel", "DEBUG",
-            "-logFilter", "Network",
-            "-sampleRate", "0.1",
-            "-disableSentry",
-            "-disableMasking",
-        ]
-
-        // When
-        let config = LaunchArgumentParser.parse(from: arguments)
-
-        // Then
-        #expect(config != nil)
-        #expect(config?.minLevel == .debug)
-        #expect(config?.enabledCategories == Set(["Network"]))
-        #expect(config?.sampleRate == 0.1)
-        #expect(config?.disabledDestinations.contains("sentry") == true)
-        #expect(config?.isSanitizingEnabled == false)
-    }
-
-    @Test("지정하지 않은 launch 설정은 base 값을 유지")
-    func unspecifiedArgumentsPreserveBaseConfiguration() {
-        let base = TraceKitConfiguration(
-            minLevel: .info,
-            isSanitizingEnabled: true,
-            sampleRate: 0.2,
-            bufferSize: 25,
-            flushInterval: 12
+    @Test("base 설정의 값은 인자에 없으면 유지된다")
+    func keepsBaseValuesWhenArgumentMissing() throws {
+        let base = TraceRuntimeConfiguration(
+            minimumLevel: .info,
+            enabledCategories: ["Network"]
+        )
+        let configuration = try #require(
+            LaunchArgumentParser.parse(from: ["app", "-disableFile"], base: base)
         )
 
-        let config = LaunchArgumentParser.parse(
-            from: ["app", "-disableConsole"],
-            base: base
+        #expect(configuration.minimumLevel == .info)
+        #expect(configuration.enabledCategories == ["Network"])
+    }
+
+    @Test("마스킹 스위치는 런타임 설정이 아니라 빌더 조회로 노출된다 (R-5)")
+    func maskingSwitchIsBuildTimeOnly() {
+        #expect(LaunchArgumentParser.isMaskingDisabled(in: ["app", "-disableMasking"]))
+        #expect(!LaunchArgumentParser.isMaskingDisabled(in: ["app", "-enableMasking"]))
+        #expect(!LaunchArgumentParser.isMaskingDisabled(in: ["app"]))
+    }
+
+    @Test("내장 목적지 활성 여부 조회")
+    func reportsDestinationEnablement() {
+        #expect(
+            LaunchArgumentParser.isDestinationEnabled(.console, in: ["app", "-disableConsole"]) == false
         )
-
-        #expect(config?.minLevel == .info)
-        #expect(config?.isSanitizingEnabled == true)
-        #expect(config?.sampleRate == 0.2)
-        #expect(config?.bufferSize == 25)
-        #expect(config?.flushInterval == 12)
-    }
-
-    @Test("중복 설정 인자는 마지막 값을 사용")
-    func duplicateArgumentsUseLastValue() {
-        let config = LaunchArgumentParser.parse(
-            from: [
-                "app",
-                "-logLevel", "INFO",
-                "-logLevel", "ERROR",
-                "-bufferSize", "10",
-                "-bufferSize", "20",
-            ]
+        #expect(
+            LaunchArgumentParser.isDestinationEnabled(.oslog, in: ["app", "-enableOSLog"]) == true
         )
-
-        #expect(config?.minLevel == .error)
-        #expect(config?.bufferSize == 20)
-    }
-
-    // MARK: - isDestinationEnabled Tests
-
-    @Test("isDestinationEnabled 체크")
-    func isDestinationEnabledCheck() {
-        // Given
-        let arguments = ["app", "-disableSentry"]
-
-        // When
-        let isEnabled = LaunchArgumentParser.isDestinationEnabled(.sentry, in: arguments)
-
-        // Then
-        #expect(isEnabled == false)
-    }
-
-    @Test("OSLog enable 인자 이름 인식")
-    func osLogEnableArgumentUsesCanonicalCapitalization() {
-        let isEnabled = LaunchArgumentParser.isDestinationEnabled(
-            .oslog,
-            in: ["app", "-enableOSLog"]
-        )
-
-        #expect(isEnabled == true)
-    }
-
-    @Test("플래그 없으면 nil 반환")
-    func noFlagReturnsNil() {
-        // Given
-        let arguments = ["app"]
-
-        // When
-        let isEnabled = LaunchArgumentParser.isDestinationEnabled(.console, in: arguments)
-
-        // Then
-        #expect(isEnabled == nil)
+        #expect(LaunchArgumentParser.isDestinationEnabled(.file, in: ["app"]) == nil)
     }
 }

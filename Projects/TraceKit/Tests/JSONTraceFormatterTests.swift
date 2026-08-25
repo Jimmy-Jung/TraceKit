@@ -111,8 +111,8 @@ struct JSONTraceFormatterTests {
             message: "Test",
             category: "Test",
             metadata: [
-                "userId": AnyCodable(123),
-                "action": AnyCodable("click"),
+                "userId": .int(123),
+                "action": .string("click"),
             ],
             file: #file,
             function: #function,

@@ -1,7 +1,7 @@
 // DefaultTraceSanitizer.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
@@ -22,29 +22,10 @@ public struct DefaultTraceSanitizer: TraceSanitizer {
         self.patterns = patterns
     }
 
-    public func sanitize(_ message: TraceMessage) -> TraceMessage {
-        guard isEnabled else { return message }
+    public func sanitizeText(_ text: String) -> String {
+        guard isEnabled else { return text }
 
-        return TraceMessage(
-            id: message.id,
-            level: message.level,
-            message: sanitizeText(message.message),
-            category: message.category,
-            metadata: message.metadata.map(sanitizeMetadata),
-            userContext: message.userContext.map(sanitizeContext),
-            timestamp: message.timestamp,
-            file: message.file,
-            function: message.function,
-            line: message.line
-        )
-    }
-
-    /// 텍스트에서 민감 정보 마스킹
-    /// - Parameter text: 원본 텍스트
-    /// - Returns: 마스킹된 텍스트
-    private func sanitizeText(_ text: String) -> String {
         var result = text
-
         for pattern in patterns {
             let range = NSRange(result.startIndex..., in: result)
             result = pattern.regex.stringByReplacingMatches(
@@ -54,77 +35,7 @@ public struct DefaultTraceSanitizer: TraceSanitizer {
                 withTemplate: pattern.replacement
             )
         }
-
         return result
-    }
-
-    /// metadata의 문자열 값을 중첩 collection까지 재귀적으로 정제
-    private func sanitizeValue(_ value: AnyCodable) -> AnyCodable {
-        AnyCodable(sanitizeValue(value.value))
-    }
-
-    private func sanitizeValue(_ value: Any) -> Any {
-        switch value {
-        case let string as String:
-            return sanitizeText(string)
-        case let array as [AnyCodable]:
-            return array.map { sanitizeValue($0.value) }
-        case let dictionary as [String: AnyCodable]:
-            return sanitizeDictionary(dictionary.mapValues(\.value))
-        case let array as [Any]:
-            return array.map(sanitizeValue)
-        case let dictionary as [String: Any]:
-            return sanitizeDictionary(dictionary)
-        case is NSNull, is Bool, is Int, is Double:
-            return value
-        default:
-            return sanitizeText(String(describing: value))
-        }
-    }
-
-    private func sanitizeMetadata(_ metadata: [String: AnyCodable]) -> [String: AnyCodable] {
-        var result: [String: AnyCodable] = [:]
-        for key in metadata.keys.sorted() {
-            guard let value = metadata[key] else { continue }
-            let sanitizedKey = uniqueSanitizedKey(for: key, existingKeys: Set(result.keys))
-            result[sanitizedKey] = sanitizeValue(value)
-        }
-        return result
-    }
-
-    private func sanitizeDictionary(_ dictionary: [String: Any]) -> [String: Any] {
-        var result: [String: Any] = [:]
-        for key in dictionary.keys.sorted() {
-            guard let value = dictionary[key] else { continue }
-            let sanitizedKey = uniqueSanitizedKey(for: key, existingKeys: Set(result.keys))
-            result[sanitizedKey] = sanitizeValue(value)
-        }
-        return result
-    }
-
-    private func uniqueSanitizedKey(for key: String, existingKeys: Set<String>) -> String {
-        let sanitizedKey = sanitizeText(key)
-        guard existingKeys.contains(sanitizedKey) else { return sanitizedKey }
-
-        var suffix = 2
-        while existingKeys.contains("\(sanitizedKey)_\(suffix)") {
-            suffix += 1
-        }
-        return "\(sanitizedKey)_\(suffix)"
-    }
-
-    private func sanitizeContext(_ context: UserContext) -> UserContext {
-        UserContext(
-            userId: context.userId.map(sanitizeText),
-            sessionId: context.sessionId.map(sanitizeText),
-            deviceId: sanitizeText(context.deviceId),
-            appVersion: sanitizeText(context.appVersion),
-            buildNumber: sanitizeText(context.buildNumber),
-            osVersion: sanitizeText(context.osVersion),
-            deviceModel: sanitizeText(context.deviceModel),
-            environment: context.environment,
-            customAttributes: sanitizeMetadata(context.customAttributes)
-        )
     }
 }
 
@@ -178,10 +89,7 @@ public extension DefaultTraceSanitizer {
 
         /// 빌드
         public func build() -> DefaultTraceSanitizer {
-            DefaultTraceSanitizer(
-                isEnabled: isEnabled,
-                patterns: patterns
-            )
+            DefaultTraceSanitizer(isEnabled: isEnabled, patterns: patterns)
         }
     }
 }

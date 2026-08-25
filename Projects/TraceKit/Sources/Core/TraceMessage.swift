@@ -1,13 +1,13 @@
 // TraceMessage.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
 /// 로그 메시지 값 객체
 /// - Note: 불변 구조체로 스레드 안전성 보장
-public struct TraceMessage: Codable, Sendable, Identifiable {
+public struct TraceMessage: Codable, Sendable, Identifiable, Equatable {
     /// 고유 식별자
     public let id: UUID
 
@@ -20,8 +20,11 @@ public struct TraceMessage: Codable, Sendable, Identifiable {
     /// 로그 카테고리 (예: "Network", "Auth", "UI")
     public let category: String
 
+    /// scene/session 범위 식별자. UI 문맥이 없으면 nil
+    public let contextID: TraceContextID?
+
     /// 추가 메타데이터
-    public let metadata: [String: AnyCodable]?
+    public let metadata: [String: TraceMetadataValue]?
 
     /// 사용자 컨텍스트
     public let userContext: UserContext?
@@ -43,7 +46,8 @@ public struct TraceMessage: Codable, Sendable, Identifiable {
         level: TraceLevel,
         message: String,
         category: String,
-        metadata: [String: AnyCodable]? = nil,
+        contextID: TraceContextID? = nil,
+        metadata: [String: TraceMetadataValue]? = nil,
         userContext: UserContext? = nil,
         timestamp: Date = Date(),
         file: String,
@@ -54,6 +58,7 @@ public struct TraceMessage: Codable, Sendable, Identifiable {
         self.level = level
         self.message = message
         self.category = category
+        self.contextID = contextID
         self.metadata = metadata
         self.userContext = userContext
         self.timestamp = timestamp
@@ -67,17 +72,20 @@ public struct TraceMessage: Codable, Sendable, Identifiable {
         (file as NSString).lastPathComponent
     }
 
-    /// 마스킹된 메시지로 새 TraceMessage 생성
-    /// - Parameter sanitizedMessage: 마스킹 처리된 메시지
-    /// - Returns: 메시지가 교체된 새 TraceMessage
-    public func withSanitizedMessage(_ sanitizedMessage: String) -> TraceMessage {
+    /// 지정한 필드만 교체한 사본
+    public func with(
+        message newMessage: String? = nil,
+        metadata newMetadata: [String: TraceMetadataValue]?? = nil,
+        userContext newUserContext: UserContext?? = nil
+    ) -> TraceMessage {
         TraceMessage(
             id: id,
             level: level,
-            message: sanitizedMessage,
+            message: newMessage ?? message,
             category: category,
-            metadata: metadata,
-            userContext: userContext,
+            contextID: contextID,
+            metadata: newMetadata ?? metadata,
+            userContext: newUserContext ?? userContext,
             timestamp: timestamp,
             file: file,
             function: function,
@@ -85,22 +93,14 @@ public struct TraceMessage: Codable, Sendable, Identifiable {
         )
     }
 
+    /// 마스킹된 메시지로 새 TraceMessage 생성
+    public func withSanitizedMessage(_ sanitizedMessage: String) -> TraceMessage {
+        with(message: sanitizedMessage)
+    }
+
     /// 사용자 컨텍스트가 추가된 새 TraceMessage 생성
-    /// - Parameter context: 추가할 사용자 컨텍스트
-    /// - Returns: 컨텍스트가 추가된 새 TraceMessage
     public func withUserContext(_ context: UserContext) -> TraceMessage {
-        TraceMessage(
-            id: id,
-            level: level,
-            message: message,
-            category: category,
-            metadata: metadata,
-            userContext: context,
-            timestamp: timestamp,
-            file: file,
-            function: function,
-            line: line
-        )
+        with(userContext: context)
     }
 }
 

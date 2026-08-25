@@ -1,41 +1,31 @@
 // JSONTraceFormatter.swift
 // TraceKit
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 
 /// JSON 형식 로그 포맷터
 /// - Note: Datadog, ELK 등 로그 분석 시스템 연동용
+///
+/// 날짜는 값 타입 `Date.ISO8601FormatStyle`로 변환합니다.
+/// `ISO8601DateFormatter`(참조 타입)를 저장하면 `nonisolated(unsafe)`가 필요한데
+/// 이 문법은 Swift 5.10 도입이라 5.9 툴체인 지원(§4.7)을 깨뜨립니다.
 public struct JSONTraceFormatter: TraceFormatter {
     /// JSON 들여쓰기 여부
     public let prettyPrint: Bool
 
-    /// 날짜 포맷터
-    private nonisolated(unsafe) let dateFormatter: ISO8601DateFormatter
-
-    /// JSON 인코더 (Swift 6에서 Sendable이므로 nonisolated(unsafe) 불필요)
-    private let encoder: JSONEncoder
+    private let dateStyle: Date.ISO8601FormatStyle
 
     public init(prettyPrint: Bool = false) {
         self.prettyPrint = prettyPrint
-
-        dateFormatter = ISO8601DateFormatter()
-        dateFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-
-        encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if prettyPrint {
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        } else {
-            encoder.outputFormatting = [.sortedKeys]
-        }
+        dateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     }
 
     public func format(_ message: TraceMessage) -> String {
-        var logDict: [String: Any] = [
+        var logDictionary: [String: Any] = [
             "id": message.id.uuidString,
-            "timestamp": dateFormatter.string(from: message.timestamp),
+            "timestamp": message.timestamp.formatted(dateStyle),
             "level": message.level.name,
             "levelValue": message.level.rawValue,
             "category": message.category,
@@ -45,17 +35,21 @@ public struct JSONTraceFormatter: TraceFormatter {
             "line": message.line,
         ]
 
+        if let contextID = message.contextID {
+            logDictionary["contextId"] = contextID.rawValue
+        }
+
         if let metadata = message.metadata {
-            logDict["metadata"] = metadata.mapValues { $0.value }
+            logDictionary["metadata"] = metadata.mapValues(\.anyValue)
         }
 
         if let userContext = message.userContext {
-            logDict["context"] = userContext.toDictionary()
+            logDictionary["context"] = userContext.toDictionary()
         }
 
         do {
             let jsonData = try JSONSerialization.data(
-                withJSONObject: logDict,
+                withJSONObject: logDictionary,
                 options: prettyPrint ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
             )
             return String(data: jsonData, encoding: .utf8) ?? "{}"

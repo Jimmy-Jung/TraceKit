@@ -1,381 +1,298 @@
 // TraceKitIntegrationTests.swift
 // TraceKitTests
 //
-// Created by jimmy on 2026-03-29.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 import Testing
 @testable import TraceKit
 
+@Suite("TraceKit 통합 — 시멘틱 채널 파이프라인")
 struct TraceKitIntegrationTests {
-    // MARK: - PerformanceTracer Integration Tests
+    // MARK: - 시멘틱 보존 (C-1, DoD 3)
 
-    @Test("TraceKit 빌더로 생성 시 PerformanceTracer가 로그 파이프라인에 연결됨")
-    @TraceKitActor
-    func performanceTracerConnectedToLogPipeline() async {
-        let destination = InMemoryTestDestination()
-
-        let traceKit = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
+    @Test("에러가 동적 타입을 보존한 채 전달된다")
+    func preservesErrorDynamicType() async throws {
+        let errorSpy = SpyErrorDestination()
+        let kit = await TraceKitBuilder()
+            .addErrorDestination(errorSpy, policy: DestinationPolicy(minimumLevel: .warning))
             .build()
 
-        TraceKit.setShared(traceKit)
-        await traceKit.connectTracerToLogging()
+        await kit.record(
+            TestPaymentError.declined(code: 51),
+            severity: .error,
+            category: "Payment",
+            metadata: ["amount": .int(9900)]
+        )
+        await kit.flush()
 
-        let spanId = await traceKit.tracer.startSpan(name: "test_operation")
-        try? await Task.sleep(nanoseconds: 10_000_000)
-        _ = await traceKit.tracer.endSpan(id: spanId)
-        await traceKit.flush()
-
-        let messages = await destination.getMessages()
-        let loggedMessages = messages.map { $0.message }
-        #expect(loggedMessages.count > 0)
-        #expect(loggedMessages.contains { $0.contains("test_operation") && $0.contains("completed") })
+        let recorded = try #require(await errorSpy.recorded.first)
+        #expect(recorded.error as? TestPaymentError == .declined(code: 51))
+        #expect(recorded.category == "Payment")
+        #expect(recorded.metadata["amount"] == .int(9900))
     }
 
-    @Test("buildAsShared()로 생성 시 자동으로 tracer 연결됨")
-    @TraceKitActor
-    func buildAsSharedAutoConnectsTracer() async {
-        let destination = InMemoryTestDestination()
+    @Test("서로 다른 error 타입은 서로 다른 타입 이름으로 구분된다")
+    func distinctErrorTypesStayDistinct() async {
+        let errorSpy = SpyErrorDestination()
+        let kit = await TraceKitBuilder().addErrorDestination(errorSpy).build()
 
-        let traceKit = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
-            .buildAsShared()
+        await kit.record(TestPaymentError.timeout)
+        await kit.record(TestStorageError.corrupted, severity: .fatal)
+        await kit.flush()
 
-        let spanId = await traceKit.tracer.startSpan(name: "auto_connected_span")
-        try? await Task.sleep(nanoseconds: 10_000_000)
-        _ = await traceKit.tracer.endSpan(id: spanId)
-        await traceKit.flush()
-
-        let messages = await destination.getMessages()
-        let loggedMessages = messages.map { $0.message }
-        #expect(loggedMessages.count > 0)
-        #expect(loggedMessages.contains { $0.contains("auto_connected_span") && $0.contains("completed") })
+        let typeNames = await errorSpy.recorded.map(\.errorTypeName)
+        #expect(Set(typeNames).count == 2)
+        #expect(await errorSpy.recorded.map(\.severity) == [.error, .fatal])
     }
 
-    @Test("measure() 메서드도 로그 파이프라인으로 전송됨")
-    @TraceKitActor
-    func measureSendsToLogPipeline() async {
-        let destination = InMemoryTestDestination()
+    // MARK: - 사용자 컨텍스트 (M-3)
 
-        let traceKit = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
-            .buildAsShared()
+    @Test("사용자 컨텍스트는 변경 시점에만 동기화된다")
+    func syncsUserContextOnlyOnChange() async {
+        let multiSpy = SpyMultiChannelDestination()
+        let kit = await TraceKitBuilder()
+            .addLogDestination(multiSpy)
+            .addUserContextDestination(multiSpy)
+            .build()
 
-        let result = await traceKit.measure(name: "compute_task") {
-            try? await Task.sleep(nanoseconds: 5_000_000)
-            return 42
+        await kit.setUser(id: "user-123", attributes: ["tier": .string("pro")])
+        await kit.info("로그 1")
+        await kit.info("로그 2")
+        await kit.info("로그 3")
+        await kit.flush()
+
+        let userContextEvents = await multiSpy.received.filter {
+            if case .userContext = $0 { return true }
+            return false
         }
-        await traceKit.flush()
-
-        let messages = await destination.getMessages()
-        let loggedMessages = messages.map { $0.message }
-        #expect(result == 42)
-        #expect(loggedMessages.count > 0)
-        #expect(loggedMessages.contains { $0.contains("compute_task") && $0.contains("completed") })
+        #expect(userContextEvents.count == 1)
     }
 
-    @Test("카테고리가 Performance로 설정됨")
-    @TraceKitActor
-    func tracerLogsHavePerformanceCategory() async {
-        let destination = InMemoryTestDestination()
+    @Test("속성만 갱신하는 setUser(id: nil)는 기존 userId를 유지한다 (리뷰 H3 회귀)")
+    func attributeOnlyUpdatePreservesUserId() async throws {
+        let userSpy = SpyUserContextDestination()
+        let kit = await TraceKitBuilder().addUserContextDestination(userSpy).build()
 
-        let traceKit = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
-            .buildAsShared()
+        await kit.setUser(id: "user-123", attributes: ["tier": .string("pro")])
+        await kit.setUser(id: nil, attributes: ["tier": .string("vip")])
+        await kit.flush()
 
-        let spanId = await traceKit.tracer.startSpan(name: "test")
-        _ = await traceKit.tracer.endSpan(id: spanId)
-        await traceKit.flush()
-
-        let messages = await destination.getMessages()
-        let loggedCategories = messages.map { $0.category }
-        #expect(loggedCategories.contains("Performance"))
+        let contexts = await userSpy.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[1]?.userId == "user-123")                      // id 유지
+        #expect(contexts[1]?.customAttributes["tier"] == .string("vip")) // 속성 갱신
     }
 
-    @Test("부모-자식 span의 들여쓰기가 올바르게 표시됨")
-    @TraceKitActor
-    func parentChildSpanIndentation() async {
-        let destination = InMemoryTestDestination()
+    @Test("로그아웃은 provider가 들고 있는 userId도 로컬에서 지운다 (리뷰 L3 회귀)")
+    func logoutClearsProviderHeldUserId() async throws {
+        // provider가 자체 userId 상태를 가진 시나리오
+        struct StubProvider: UserContextProvider {
+            func currentContext() async -> UserContext {
+                UserContext.minimal(userId: "stale-user", sessionId: "session-1")
+            }
+        }
 
-        let traceKit = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
-            .buildAsShared()
-
-        let parentId = await traceKit.tracer.startSpan(name: "parent_operation")
-        let childId = await traceKit.tracer.startSpan(name: "child_operation", parentId: parentId)
-
-        _ = await traceKit.tracer.endSpan(id: childId)
-        _ = await traceKit.tracer.endSpan(id: parentId)
-        await traceKit.flush()
-
-        let messages = await destination.getMessages()
-        let loggedMessages = messages.map { $0.message }
-        #expect(loggedMessages.count == 2)
-
-        let childMessage = loggedMessages.first { $0.contains("child_operation") }
-        #expect(childMessage?.contains("└") == true)
-
-        let parentMessage = loggedMessages.first { $0.contains("parent_operation") }
-        #expect(parentMessage?.hasPrefix("▶ ") == true)
-    }
-
-    // MARK: - Runtime Wiring Integration Tests
-
-    @Test("removeDestination 호출 후 해당 destination으로는 더 이상 전달되지 않음")
-    func removeDestinationDisablesDelivery() async {
-        let logger = await makeLogger(configuration: .debug)
-        let keepDestination = TestTraceDestination(identifier: "keep")
-        let removedDestination = TestTraceDestination(identifier: "removed")
-
-        await logger.addDestination(keepDestination)
-        await logger.addDestination(removedDestination)
-        await logger.removeDestination(identifier: "removed")
-        await logger.info("hello")
-
-        #expect(await keepDestination.messages().count == 1)
-        #expect(await removedDestination.messages().isEmpty)
-    }
-
-    @Test("disabledDestinations 설정은 fan-out에서 즉시 반영됨")
-    func disabledDestinationsAreRespected() async {
-        let logger = await makeLogger(
-            configuration: TraceKitConfiguration(disabledDestinations: ["disabled"])
-        )
-        let enabledDestination = TestTraceDestination(identifier: "enabled")
-        let disabledDestination = TestTraceDestination(identifier: "disabled")
-
-        await logger.addDestination(enabledDestination)
-        await logger.addDestination(disabledDestination)
-        await logger.info("hello")
-
-        #expect(await enabledDestination.messages().count == 1)
-        #expect(await disabledDestination.messages().isEmpty)
-    }
-
-    @Test("configure 호출 후 destination 비활성화가 즉시 반영됨")
-    func configureUpdatesDisabledDestinationsImmediately() async {
-        let logger = await makeLogger(configuration: .debug)
-        let destination = TestTraceDestination(identifier: "toggle")
-
-        await logger.addDestination(destination)
-        await logger.info("before")
-
-        await logger.configure(
-            TraceKitConfiguration(disabledDestinations: ["toggle"])
-        )
-        await logger.info("after")
-
-        let messages = await destination.messages()
-        #expect(messages.count == 1)
-        #expect(messages.first?.message == "before")
-    }
-
-    @Test("sanitization 활성화 설정은 기본 sanitizer를 자동 적용")
-    func enabledSanitizationUsesDefaultSanitizer() async throws {
-        let destination = TestTraceDestination(identifier: "sanitized")
-        let logger = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .default)
+        let logSpy = SpyLogDestination()
+        let kit = await TraceKitBuilder()
+            .addLogDestination(logSpy)
+            .withContextProvider(StubProvider())
+            .withPrivacyPolicy(.disabled)
             .build()
 
-        await logger.info(
-            "contact person@example.com",
-            metadata: ["owner": AnyCodable("owner@example.com")]
-        )
+        await kit.setUser(id: nil)          // 로그아웃
+        await kit.info("로그아웃 후 로그")
+        await kit.flush()
 
-        let message = try #require(await destination.messages().first)
-        #expect(message.message == "contact [EMAIL_REDACTED]")
-        #expect(message.metadata?["owner"]?.value as? String == "[EMAIL_REDACTED]")
+        let message = try #require(await logSpy.messages.first)
+        #expect(message.userContext?.userId == nil)              // stale id 미부착
+        #expect(message.userContext?.sessionId == "session-1")   // 세션 키는 유지
     }
 
-    @Test("configuration sampleRate는 별도 sampler 주입 없이 적용")
-    func configurationSampleRateCreatesSampler() async {
-        let destination = TestTraceDestination(identifier: "sampled")
-        let logger = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: TraceKitConfiguration(sampleRate: 0))
+    @Test("로그아웃은 nil 컨텍스트를 전파한다")
+    func logoutPropagatesNilContext() async {
+        let userSpy = SpyUserContextDestination()
+        let kit = await TraceKitBuilder().addUserContextDestination(userSpy).build()
+
+        await kit.setUser(id: "user-123")
+        await kit.setUser(id: nil)
+        await kit.flush()
+
+        let contexts = await userSpy.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[0]?.userId == "user-123")
+        #expect(contexts[1] == nil)
+    }
+
+    @Test("destination별 순서: user context → screen breadcrumb → error (원칙 9, DoD 7)")
+    func preservesCausalOrderPerDestination() async {
+        let multiSpy = SpyMultiChannelDestination(delayNanoseconds: 1_000_000)
+        let kit = await TraceKitBuilder()
+            .addLogDestination(multiSpy)
+            .addErrorDestination(multiSpy)
+            .addAnalyticsDestination(multiSpy)
+            .addUserContextDestination(multiSpy)
             .build()
 
-        await logger.info("sampled out")
-        await logger.error("always included")
+        let contextID = TraceContextID("scene-A")
+        await kit.setUser(id: "user-123")
+        await kit.trackScreen("Cart", contextID: contextID)
+        await kit.record(TestPaymentError.timeout, contextID: contextID)
+        await kit.flush()
 
-        let messages = await destination.messages()
-        #expect(messages.map(\.message) == ["always included"])
+        let received = await multiSpy.received
+        guard
+            let userIndex = received.firstIndex(of: .userContext("user-123")),
+            let screenIndex = received.firstIndex(of: .screen("Cart")),
+            let errorIndex = received.firstIndex(
+                of: .error(String(reflecting: TestPaymentError.self))
+            )
+        else {
+            Issue.record("세 시그널이 모두 도달하지 않았습니다: \(received)")
+            return
+        }
+
+        #expect(userIndex < screenIndex)
+        #expect(screenIndex < errorIndex)
     }
 
-    @Test("configuration buffer 값은 활성 buffer 정책에 적용")
-    func configurationValuesDriveEnabledBuffer() async {
-        let destination = TestTraceDestination(identifier: "buffered")
-        let logger = await TraceKitBuilder()
-            .addDestination(destination)
-            .withBuffer(
-                policy: TraceBufferPolicy(
-                    maxSize: 100,
-                    flushInterval: 30,
-                    flushOnLevel: nil
-                )
-            )
-            .with(configuration: TraceKitConfiguration(bufferSize: 1, flushInterval: 0))
+    // MARK: - 조기 필터 (H-4)
+
+    @Test("레벨 미달이면 @autoclosure 메시지를 평가하지 않는다")
+    func doesNotEvaluateMessageBelowMinimumLevel() async {
+        let counter = EvaluationCounter()
+        let logSpy = SpyLogDestination()
+        let kit = await TraceKitBuilder()
+            .addLogDestination(logSpy)
+            .withConfiguration(TraceRuntimeConfiguration(minimumLevel: .error))
             .build()
 
-        await logger.info("flush from configuration")
+        await kit.verbose(counter.evaluate())
+        await kit.debug(counter.evaluate())
+        await kit.flush()
+        #expect(counter.count == 0)
 
-        #expect(await destination.messages().map(\.message) == ["flush from configuration"])
+        await kit.error(counter.evaluate())
+        await kit.flush()
+        #expect(counter.count == 1)
     }
 
-    @Test("setBuffer는 handler 설치 후 첫 로그를 전달")
-    func setBufferInstallsHandlerBeforeFirstLog() async {
-        let destination = TestTraceDestination(identifier: "first-buffered")
-        let logger = await makeLogger(configuration: .debug)
-        let buffer = TraceBuffer(
-            policy: TraceBufferPolicy(
-                maxSize: 1,
-                flushInterval: 0,
-                flushOnLevel: nil
-            )
-        )
-        await logger.addDestination(destination)
-
-        await logger.setBuffer(buffer)
-        await logger.info("first")
-
-        #expect(await destination.messages().map(\.message) == ["first"])
-    }
-
-    @Test("중복 variadic metadata는 마지막 값을 사용")
-    func duplicateVariadicMetadataUsesLastValue() async throws {
-        let destination = TestTraceDestination(identifier: "metadata")
-        let logger = await makeLogger(configuration: .debug)
-        await logger.addDestination(destination)
-
-        await logger.info(
-            "duplicate metadata",
-            ("key", "first"),
-            ("key", "last")
-        )
-
-        let message = try #require(await destination.messages().first)
-        #expect(message.metadata?["key"]?.value as? String == "last")
-    }
-
-    @Test("runtime configure는 기존 buffer 크기와 간격을 갱신")
-    func runtimeConfigureUpdatesBufferPolicy() async {
-        let destination = TestTraceDestination(identifier: "runtime-buffer")
-        let logger = await TraceKitBuilder()
-            .addDestination(destination)
-            .with(configuration: .debug)
-            .withBuffer(
-                policy: TraceBufferPolicy(
-                    maxSize: 3,
-                    flushInterval: 30,
-                    flushOnLevel: nil
-                )
-            )
+    @Test("카테고리 필터에서 탈락해도 메시지를 평가하지 않는다")
+    func doesNotEvaluateMessageOutsideEnabledCategories() async {
+        let counter = EvaluationCounter()
+        let logSpy = SpyLogDestination()
+        let kit = await TraceKitBuilder()
+            .addLogDestination(logSpy)
+            .withConfiguration(TraceRuntimeConfiguration(enabledCategories: ["Network"]))
             .build()
 
-        await logger.info("first")
-        await logger.info("second")
-        #expect(await destination.messages().isEmpty)
+        await kit.info(counter.evaluate(), category: "Payment")
+        await kit.flush()
+        #expect(counter.count == 0)
 
-        await logger.configure(
-            TraceKitConfiguration(
-                isSanitizingEnabled: false,
-                bufferSize: 2,
-                flushInterval: 0
-            )
-        )
-
-        let messages = await destination.messages().map(\.message)
-        #expect(messages == ["first", "second"])
+        await kit.info(counter.evaluate(), category: "Network")
+        await kit.flush()
+        #expect(counter.count == 1)
     }
 
-    @Test("주입한 CrashTracePreserver를 통해 로그가 기록되고 복구 가능함")
-    @TraceKitActor
-    func builderUsesInjectedCrashPreserver() async throws {
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tracekit-preserver-\(UUID().uuidString).json")
-        let preserver = CrashTracePreserver(
-            preserveCount: 10,
-            storageURL: tempURL
-        )
-        let logger = await TraceKitBuilder()
+    // MARK: - 개인정보 경계 (DoD 8)
+
+    @Test("민감 값이 목적지와 크래시 스냅샷 양쪽에 남지 않는다")
+    func sensitiveValuesReachNeitherDestinationNorDisk() async throws {
+        let logSpy = SpyLogDestination()
+        let storageURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tracekit-privacy-\(UUID().uuidString).json")
+        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: storageURL)
+        defer {
+            try? FileManager.default.removeItem(at: storageURL)
+        }
+
+        let kit = await TraceKitBuilder()
+            .addLogDestination(logSpy)
             .withCrashPreserver(preserver)
             .build()
 
-        await logger.error("builder wired preserver", category: "Integration")
+        await kit.info("연락처: user@example.com")
+        await kit.flush()
 
-        #expect(await preserver.count == 1)
+        let delivered = try #require(await logSpy.messages.first)
+        #expect(!delivered.message.contains("user@example.com"))
 
-        preserver.persistSync()
+        let persisted = try #require(await preserver.currentLogs().first)
+        #expect(!persisted.message.contains("user@example.com"))
+
         await preserver.cleanup()
-
-        let recoveryPreserver = CrashTracePreserver(
-            preserveCount: 10,
-            storageURL: tempURL
-        )
-        let recovered = try await recoveryPreserver.recover()
-        #expect(recovered?.count == 1)
-        #expect(recovered?.first?.message == "builder wired preserver")
-
-        await recoveryPreserver.cleanup()
-        try? FileManager.default.removeItem(at: tempURL)
-        try? FileManager.default.removeItem(
-            at: tempURL.deletingPathExtension().appendingPathExtension("mmap")
-        )
-    }
-}
-
-@TraceKitActor
-private func makeLogger(configuration: TraceKitConfiguration) -> TraceKit {
-    TraceKit(configuration: configuration)
-}
-
-private actor TestTraceDestination: TraceDestination {
-    let identifier: String
-    var minLevel: TraceLevel = .verbose
-    var isEnabled: Bool = true
-
-    private var storedMessages: [TraceMessage] = []
-
-    init(identifier: String) {
-        self.identifier = identifier
     }
 
-    func log(_ message: TraceMessage) async {
-        guard shouldLog(message) else { return }
-        storedMessages.append(message)
+    @Test("allowsPersistence가 false면 디스크 스냅샷을 남기지 않는다")
+    func skipsPersistenceWhenDisallowed() async {
+        let storageURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tracekit-nopersist-\(UUID().uuidString).json")
+        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: storageURL)
+        defer { try? FileManager.default.removeItem(at: storageURL) }
+
+        let kit = await TraceKitBuilder()
+            .addLogDestination(SpyLogDestination())
+            .withCrashPreserver(preserver)
+            .withPrivacyPolicy(TracePrivacyPolicy(allowsPersistence: false))
+            .build()
+
+        await kit.info("보존되면 안 되는 로그")
+        await kit.flush()
+
+        #expect(await preserver.currentLogs().isEmpty)
+        await preserver.cleanup()
     }
 
-    func messages() -> [TraceMessage] {
-        storedMessages
+    // MARK: - 벤더 교체 (DoD 2)
+
+    @Test("계측 호출부 수정 없이 크래시 슬롯 어댑터만 교체된다")
+    func swapsErrorSlotWithoutTouchingCallSites() async {
+        // 호출부는 두 구성에서 동일하다.
+        func instrument(_ kit: TraceKit) async {
+            await kit.setUser(id: "user-123")
+            await kit.trackScreen("Cart", contextID: TraceContextID("scene-A"))
+            await kit.record(TestPaymentError.timeout, category: "Payment")
+            await kit.flush()
+        }
+
+        let crashlyticsLike = SpyErrorDestination(identifier: "firebase.crashlytics")
+        let beforeKit = await TraceKitBuilder()
+            .addErrorDestination(crashlyticsLike)
+            .addUserContextDestination(SpyUserContextDestination(identifier: "firebase.crashlytics.user"))
+            .addAnalyticsDestination(SpyAnalyticsDestination(identifier: "firebase.analytics"))
+            .build()
+        await instrument(beforeKit)
+
+        let sentryLike = SpyErrorDestination(identifier: "sentry")
+        let afterKit = await TraceKitBuilder()
+            .addErrorDestination(sentryLike, policy: DestinationPolicy(sampleRate: 1.0))
+            .addUserContextDestination(SpyUserContextDestination(identifier: "sentry.user"))
+            .addAnalyticsDestination(SpyAnalyticsDestination(identifier: "firebase.analytics"))
+            .build()
+        await instrument(afterKit)
+
+        #expect(await crashlyticsLike.recorded.count == 1)
+        #expect(await sentryLike.recorded.count == 1)
     }
-}
 
-private actor InMemoryTestDestination: TraceDestination {
-    let identifier: String = "InMemoryTestDestination"
-    var minLevel: TraceLevel = .verbose
-    var isEnabled: Bool = true
-    private var messages: [TraceMessage] = []
+    // MARK: - 진단 채널
 
-    func log(_ message: TraceMessage) async {
-        messages.append(message)
-    }
+    @Test("진단 payload가 진단 채널로 전달된다")
+    func routesDiagnosticsToDiagnosticChannel() async throws {
+        let diagnosticSpy = SpyDiagnosticDestination()
+        let kit = await TraceKitBuilder().addDiagnosticDestination(diagnosticSpy).build()
 
-    func flush(_ messages: [TraceMessage]) async {
-        self.messages.append(contentsOf: messages)
-    }
+        await kit.record(TraceDiagnostic(
+            id: "crash-1",
+            kind: .crash,
+            occurredAt: Date(),
+            metadata: ["signal": .string("SIGSEGV")]
+        ))
+        await kit.flush()
 
-    func getMessages() -> [TraceMessage] {
-        messages
-    }
-
-    func clearMessages() {
-        messages.removeAll()
+        let diagnostic = try #require(await diagnosticSpy.diagnostics.first)
+        #expect(diagnostic.kind == .crash)
+        #expect(diagnostic.metadata["signal"] == .string("SIGSEGV"))
     }
 }

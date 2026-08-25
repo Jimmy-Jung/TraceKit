@@ -86,45 +86,45 @@ public struct PrettyTraceFormatter: TraceFormatter {
 
     // MARK: - Private
 
-    private func formatMetadataPretty(_ metadata: [String: AnyCodable], indent: String) -> String {
-        var lines: [String] = []
-        let sortedKeys = metadata.keys.sorted()
-
-        for key in sortedKeys {
-            guard let value = metadata[key] else { continue }
-            let formattedValue = formatValue(value.value, indent: indent + "  ")
-            lines.append("\(indent)\(key): \(formattedValue)")
+    private func formatMetadataPretty(
+        _ metadata: [String: TraceMetadataValue],
+        indent: String
+    ) -> String {
+        metadata.keys.sorted().compactMap { key in
+            guard let value = metadata[key] else { return nil }
+            return "\(indent)\(key): \(formatValue(value, indent: indent + "  "))"
         }
-
-        return lines.joined(separator: "\n")
+        .joined(separator: "\n")
     }
 
-    private func formatValue(_ value: Any, indent: String) -> String {
+    private func formatValue(_ value: TraceMetadataValue, indent: String) -> String {
         switch value {
-        case let dict as [String: Any]:
-            if dict.isEmpty { return "{}" }
-            var lines: [String] = []
-            let sortedKeys = dict.keys.sorted()
-            for key in sortedKeys {
-                guard let val = dict[key] else { continue }
-                let formattedVal = formatValue(val, indent: indent + "  ")
-                lines.append("\(indent)\(key): \(formattedVal)")
+        case let .dictionary(dictionary):
+            guard !dictionary.isEmpty else { return "{}" }
+            let lines = dictionary.keys.sorted().compactMap { key -> String? in
+                guard let nested = dictionary[key] else { return nil }
+                return "\(indent)\(key): \(formatValue(nested, indent: indent + "  "))"
             }
             return "\n" + lines.joined(separator: "\n")
 
-        case let array as [Any]:
-            if array.isEmpty { return "[]" }
-            let items = array.map { formatValue($0, indent: indent) }
-            return "[\(items.joined(separator: ", "))]"
+        case let .array(values):
+            guard !values.isEmpty else { return "[]" }
+            return "[\(values.map { formatValue($0, indent: indent) }.joined(separator: ", "))]"
 
-        case let string as String:
-            return string
+        case let .string(text):
+            return text
 
-        case let number as NSNumber:
-            return "\(number)"
+        case let .int(number):
+            return String(number)
 
-        default:
-            return String(describing: value)
+        case let .double(number):
+            return String(number)
+
+        case let .bool(flag):
+            return String(flag)
+
+        case .null:
+            return "null"
         }
     }
 }
