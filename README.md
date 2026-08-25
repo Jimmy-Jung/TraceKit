@@ -1,523 +1,299 @@
 # TraceKit
 
-[![Swift](https://img.shields.io/badge/Swift-6.0-orange.svg)](https://swift.org)
-[![Platforms](https://img.shields.io/badge/Platforms-iOS%20|%20macOS%20|%20tvOS%20|%20watchOS%20|%20visionOS-lightgrey.svg)](https://www.apple.com)
+[![Swift](https://img.shields.io/badge/Swift-tools%205.9-orange.svg)](https://swift.org)
+[![Platforms](https://img.shields.io/badge/Platforms-iOS%20%7C%20macOS%20%7C%20tvOS%20%7C%20watchOS%20%7C%20visionOS-lightgrey.svg)](https://www.apple.com)
 [![SPM](https://img.shields.io/badge/SPM-compatible-brightgreen.svg)](https://swift.org/package-manager/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Swift 기반의 유연하고 확장 가능한 멀티플랫폼 로깅 프레임워크입니다.
+TraceKit은 로그, 에러, 분석, 화면, 성능, 사용자 컨텍스트, OS 진단을 하나의 타입 안전한 async API로 수집하고 목적지별로 전달하는 Swift 패키지입니다. Core는 외부 벤더 SDK에 의존하지 않습니다.
+
+```text
+앱 코드 → TraceKit static async API
+              │
+              ▼
+       privacy boundary
+   sanitizer · allowlist · persistence
+              │
+              ▼
+          TraceRouter
+   policy · buffering · ordered delivery
+      ├─ Log: Console · OSLog · File
+      ├─ Error
+      ├─ Analytics: Event · Screen
+      ├─ Performance: Span
+      ├─ User context
+      └─ Diagnostic
+```
 
 ## 주요 기능
 
-- 다중 출력 대상 지원 (Console, OSLog, File)
-- iOS 데모 앱의 Firebase 연동 예제 (Analytics, Crashlytics, Performance, Remote Config)
-- **✨ Variadic Parameters Metadata API** (v1.2.1+, AnyCodable 래핑 불필요)
-- Actor 기반 스레드 안전성
-- 빌더 패턴을 통한 쉬운 구성
-- **런타임 동적 설정 변경** (앱 재시작 없이 설정 업데이트)
-- 민감정보 자동 마스킹
-- 로그 샘플링 및 버퍼링
-- 성능 추적 (Performance Tracing)
-- **크래시 로그 보존** (JSON 스냅샷 + fatal signal marker)
-- Launch Argument를 통한 런타임 설정
-- Swift 6.0 / iOS 15.0+
+- `await TraceKit.info(...)` 형태의 정적 async API
+- `TraceMetadataValue` 기반 타입 안전 metadata
+- 로그·에러·분석·성능·사용자·진단의 채널별 destination protocol
+- actor 기반 상태 관리와 destination별 순서 보장
+- 빌드 시 고정되는 `TracePrivacyPolicy`와 검증 가능한 `TraceRuntimeConfiguration` 분리
+- 레벨·카테고리 조기 필터, 초기화 전 pending replay
+- 목적지별 sampling, rate limit, 로그 buffering
+- 민감 문자열 마스킹과 error allowlist
+- bounded 파일 로그와 선택적 crash snapshot 보존
+- iOS 데모의 Firebase, Sentry, Mixpanel adapter 예제
 
-## 빠른 시작
+## 요구사항
 
-### 기본 사용법
-
-```swift
-import TraceKit
-
-// 가장 간단한 사용 (동기 API)
-TraceKit.info("앱이 시작되었습니다")
-TraceKit.warning("메모리 사용량이 높습니다")
-TraceKit.error("네트워크 연결 실패")
-
-// 비동기 API (로그 완료 대기 필요 시)
-Task {
-    await TraceKit.async.info("로그 완료까지 대기")
-}
-
-// ✨ v1.2.1+ 메타데이터 추가 (권장)
-TraceKit.info(
-    "API 호출 성공",
-    category: "Network",
-    ("statusCode", 200),
-    ("url", "https://api.example.com")
-)
-```
-
-### 빌더를 사용한 커스텀 설정
-
-```swift
-import TraceKit
-
-@main
-struct MyApp: App {
-    init() {
-        Task {
-            let logger = await TraceKitBuilder()
-                .addConsole(formatter: PrettyTraceFormatter.verbose)
-                .addOSLog()
-                .withDefaultSanitizer()
-                .withDefaultContextProvider(environment: .production)
-                .buildAsShared()
-        }
-    }
-}
-```
-
-### 디버그/프로덕션 프리셋
-
-```swift
-// 디버그용 (모든 로그, 컬러풀한 콘솔 출력)
-let debugLogger = await TraceKitBuilder.debug().buildAsShared()
-
-// 프로덕션용 (최적화된 설정)
-let prodLogger = await TraceKitBuilder.production().buildAsShared()
-```
-
-## 로그 레벨
-
-| 레벨 | 이모지 | 설명 |
-|-----|-------|------|
-| verbose | 📝 | 가장 상세한 추적 로그 |
-| debug | 🔍 | 디버깅 목적의 로그 |
-| info | ℹ️ | 일반 정보성 로그 |
-| warning | ⚠️ | 잠재적 문제 경고 |
-| error | ❌ | 오류 발생 |
-| fatal | 💀 | 치명적 오류 |
-
-## 로그 출력 예시
-
-```
-14:32:15.123 🔍 DEBUG [Network] API 요청 시작 (NetworkService.swift:42)
-14:32:15.456 ℹ️ INFO [Network] 응답 수신: 200 OK (NetworkService.swift:58)
-14:32:16.789 ⚠️ WARNING [Auth] 토큰 만료 임박 (AuthManager.swift:123)
-```
-
-## 출력 대상 (Destinations)
-
-### 기본 제공
-
-- `ConsoleTraceDestination` - 콘솔 출력 (stdout/stderr)
-- `OSTraceDestination` - Apple os.log 시스템
-- `FileTraceDestination` - 파일 저장
-
-### Firebase 연동 예제 (iOS 데모 앱)
-
-Core 패키지는 Firebase에 의존하지 않습니다. `TraceKitDemo`에 다음 iOS 전용 연동 예제가 포함됩니다:
-
-- `FirebaseAnalyticsTraceDestination` - Analytics 이벤트 전송
-- `FirebaseCrashlyticsTraceDestination` - Crashlytics 연동
-- `FirebasePerformanceTraceDestination` - Performance 모니터링
-- `FirebaseRemoteConfigManager` - 원격 설정 관리
-
-자세한 사용법은 [외부 연동 가이드](./Documents/05-외부-연동.md)를 참고하세요.
-
-## 고급 기능
-
-### 메타데이터 추가
-
-TraceKit는 두 가지 방식의 메타데이터 API를 지원합니다:
-
-**✨ 새로운 Variadic Parameters API (v1.2.1+, 권장)**
-
-```swift
-// AnyCodable 래핑 불필요 - 45% 코드 감소
-TraceKit.info(
-    "사용자 로그인 성공",
-    category: "Auth",
-    ("userId", "user123"),
-    ("loginMethod", "OAuth")
-)
-
-// 비동기 버전
-await TraceKit.async.info(
-    "API 호출 성공",
-    category: "Network",
-    ("statusCode", 200),
-    ("url", "https://api.example.com"),
-    ("responseTime", 350.5)
-)
-```
-
-**기존 Dictionary API (하위 호환)**
-
-```swift
-await TraceKit.async.info(
-    "사용자 로그인 성공",
-    category: "Auth",
-    metadata: [
-        "userId": AnyCodable("user123"),
-        "loginMethod": AnyCodable("OAuth")
-    ]
-)
-```
-
-### 성능 측정
-
-```swift
-// 자동 측정
-let result = await TraceKit.async.measure(name: "데이터 로딩") {
-    await loadData()
-}
-
-// 수동 측정
-let spanId = await TraceKit.async.startSpan(name: "복잡한 작업")
-// ... 작업 수행 ...
-await TraceKit.async.endSpan(id: spanId)
-```
-
-### 민감정보 마스킹
-
-```swift
-// 자동으로 마스킹됨
-await TraceKit.async.info("사용자 이메일: john@example.com")
-// 출력: "사용자 이메일: [EMAIL_REDACTED]"
-
-await TraceKit.async.info("카드번호: 1234-5678-9012-3456")
-// 출력: "카드번호: [CARD_REDACTED]"
-```
-
-### 크래시 로그 보존
-
-```swift
-// 크래시 직전 로그를 보존하고 fatal signal handler 설치
-let crashPreserver = CrashTracePreserver(preserveCount: 50)
-_ = await TraceKitBuilder()
-    .withCrashPreserver(crashPreserver)
-    .buildAsShared()
-await crashPreserver.installSignalHandlers()
-
-// 앱 재시작 시 복구
-if let crashLogs = await TraceKit.async.recoverCrashLogs() {
-    print("크래시 전 로그 \(crashLogs.count)개 복구됨")
-}
-```
-
-### 런타임 설정 변경
-
-```swift
-// 앱 실행 중 설정 변경 (앱 재시작 불필요)
-let newConfig = TraceKitConfiguration(
-    minLevel: .verbose,
-    isSanitizingEnabled: false,
-    sampleRate: 0.5
-)
-
-await TraceKit.async.configure(newConfig)
-// 즉시 새로운 설정으로 동작
-```
-
-### Firebase Remote Config 연동
-
-다음 예제는 `TraceKitDemo` target 내부 구현을 사용하는 코드입니다. Core `TraceKit` 제품에는 Firebase 타입이 포함되지 않습니다.
-
-```swift
-// Firebase Console에서 원격으로 설정 제어
-let remoteConfigManager = FirebaseRemoteConfigManager()
-await remoteConfigManager.fetchAndActivate()
-
-// TraceKit에 자동 적용
-await remoteConfigManager.applyToTraceKit()
-
-// 실시간 자동 업데이트 (권장)
-await remoteConfigManager.startRealtimeUpdates()
-// Firebase Console 변경 시 2-3초 내 자동 반영
-```
-
-## 런타임 설정 (Launch Arguments)
-
-Xcode에서 다음 launch argument로 로거를 제어할 수 있습니다:
-
-```
--logLevel DEBUG           # 최소 로그 레벨 설정
--logFilter Network,Auth   # 특정 카테고리만 출력
--disableConsole           # 콘솔 출력 비활성화
--disableMasking           # 민감정보 마스킹 비활성화
-```
+| 항목 | 최소 버전 |
+|---|---|
+| iOS | 15.0 |
+| macOS | 12.0 |
+| tvOS | 15.0 |
+| watchOS | 8.0 |
+| visionOS | 1.0 |
+| SwiftPM manifest | 5.9 |
 
 ## 설치
 
-### Swift Package Manager (권장)
+### Xcode
 
-#### Xcode에서 설치
+File → Add Package Dependencies에서 다음 URL을 추가합니다.
 
-1. Xcode에서 File > Add Package Dependencies...
-2. 다음 URL 입력:
-```
+```text
 https://github.com/Jimmy-Jung/TraceKit.git
 ```
-3. 버전 규칙 선택 (예: "Up to Next Major Version" - 1.3.0)
-4. 필요한 패키지 선택:
-   - `TraceKit` - 코어 로깅 프레임워크 (필수)
 
-#### Package.swift에서 설치
+### Package.swift
 
 ```swift
-// Package.swift
 dependencies: [
-    .package(url: "https://github.com/Jimmy-Jung/TraceKit.git", from: "1.3.0")
+    .package(
+        url: "https://github.com/Jimmy-Jung/TraceKit.git",
+        from: "1.3.0"
+    ),
 ],
 targets: [
     .target(
         name: "MyApp",
         dependencies: [
-            .product(name: "TraceKit", package: "TraceKit")
+            .product(name: "TraceKit", package: "TraceKit"),
         ]
-    )
+    ),
 ]
 ```
 
-### Tuist
+## 빠른 시작
+
+앱 시작 시 destination을 구성하고 공유 인스턴스를 한 번 빌드합니다.
 
 ```swift
-// Package.swift (Tuist 의존성)
-dependencies: [
-    .package(url: "https://github.com/Jimmy-Jung/TraceKit.git", from: "1.3.0")
-]
+import TraceKit
 
-// Project.swift
-let project = Project(
-    name: "MyApp",
-    targets: [
-        .target(
-            name: "MyApp",
-            dependencies: [
-                .package(product: "TraceKit")
-            ]
-        )
+await TraceKitBuilder()
+    .addConsole(formatter: PrettyTraceFormatter.verbose)
+    .addOSLog()
+    .addFile(
+        retentionPolicy: .default,
+        buffering: .bounded(maxCount: 100, flushEvery: 5)
+    )
+    .withDefaultContextProvider(environment: .production)
+    .withCrashPreservation(count: 50)
+    .applyLaunchArguments()
+    .buildAsShared()
+
+await TraceKit.installSignalHandlers()
+```
+
+그 뒤에는 어디서든 정적 async API를 사용합니다. `buildAsShared()` 이전 호출도 pending buffer에 저장됐다가 구성 직후 원래 순서로 재생됩니다.
+
+```swift
+await TraceKit.info(
+    "API 응답 수신",
+    category: "Network",
+    metadata: [
+        "status_code": .int(200),
+        "elapsed_ms": .double(128.4),
+        "cache_hit": .bool(false),
     ]
 )
+
+await TraceKit.track(
+    "checkout_completed",
+    properties: [
+        "amount": .int(59_800),
+        "currency": .string("KRW"),
+    ]
+)
+
+await TraceKit.trackScreen(
+    "Checkout",
+    screenClass: "CheckoutView"
+)
+
+await TraceKit.setUser(
+    id: "stable-user-id",
+    attributes: ["plan": .string("premium")]
+)
+```
+
+로그 레벨은 `verbose`, `debug`, `info`, `warning`, `error`, `fatal`을 제공합니다.
+
+## 에러와 성능 계측
+
+에러 객체는 error channel로 보내고, async 작업은 `measure` 또는 수동 span으로 측정합니다.
+
+```swift
+do {
+    try await checkout()
+} catch {
+    await TraceKit.record(
+        error,
+        severity: .error,
+        category: "Checkout",
+        metadata: ["step": .string("payment")]
+    )
+}
+
+let profile = try await TraceKit.measure(
+    name: "profile_load",
+    category: "Profile"
+) {
+    try await loadProfile()
+}
+
+let span = await TraceKit.startSpan(
+    name: "image_upload",
+    category: "Upload"
+)
+// 작업 수행
+await TraceKit.endSpan(span, status: .success)
+```
+
+## 개인정보 경계
+
+`TracePrivacyPolicy`는 build 시 고정되며 Remote Config 같은 런타임 설정이 완화할 수 없습니다. sanitizer, metadata·error allowlist, 사용자 식별자, 디스크 영속화 허용 여부를 여기서 결정합니다.
+
+```swift
+let privacyPolicy = TracePrivacyPolicy(
+    allowedMetadataKeys: ["request_id", "status_code", "elapsed_ms"],
+    allowsUserIdentifier: false,
+    allowsPersistence: false,
+    allowedErrorTypeNames: ["MyApp.APIError"],
+    unknownErrorPolicy: .replaceWithSafeEnvelope,
+    sanitizer: DefaultTraceSanitizer()
+)
+
+await TraceKitBuilder()
+    .addConsole()
+    .withPrivacyPolicy(privacyPolicy)
+    .buildAsShared()
+```
+
+기본 sanitizer는 문자열의 이메일, 카드 번호 등 정의된 민감 패턴을 destination 전달 전에 마스킹합니다. 식별자와 개인정보 허용 범위는 제품 정책에 맞게 더 좁게 설정하세요.
+
+## 런타임 설정
+
+`TraceRuntimeConfiguration`은 최소 레벨, 카테고리, 목적지 정책, 활성 destination, 로그 buffering처럼 운영 중 조정해도 되는 값만 가집니다. 유효하지 않은 값은 적용하지 않고 `false`를 반환합니다.
+
+```swift
+let configuration = TraceRuntimeConfiguration(
+    minimumLevel: .warning,
+    enabledCategories: ["Network", "Checkout"],
+    defaultPolicy: DestinationPolicy(
+        sampleRate: 0.5,
+        rateLimit: .perMinute(120)
+    ),
+    disabledDestinationIDs: ["file"],
+    logBuffering: .bounded(maxCount: 50, flushEvery: 2)
+)
+
+let accepted = await TraceKit.configure(configuration)
+if accepted {
+    await TraceKit.flush()
+}
+```
+
+지속적으로 설정을 공급하려면 `TraceConfigProvider`를 구현하고 builder의 `withConfigProvider(_:)`에 연결합니다. TraceKitDemo의 Firebase Remote Config는 이 stream을 사용합니다.
+
+## Launch Arguments
+
+`applyLaunchArguments()`를 사용하면 다음 인자를 초기 구성에 반영합니다.
+
+| 인자 | 동작 |
+|---|---|
+| `-logLevel DEBUG` | 최소 로그 레벨 변경 |
+| `-logFilter Network,Checkout` | 허용 카테고리 지정 |
+| `-sampleRate 0.5` | 기본 destination sampling 변경 |
+| `-bufferSize 100` | bounded 로그 버퍼 크기 변경 |
+| `-flushInterval 5` | 로그 flush 주기 변경 |
+| `-disableConsole`, `-disableOSLog`, `-disableFile` | 내장 destination 비활성화 |
+| `-disableDestination <identifier>` | custom destination 비활성화 |
+| `-disableMasking` | Debug build에서만 마스킹 비활성화 |
+
+Release build에서는 런치 인자로 마스킹을 끌 수 없습니다.
+
+## 외부 서비스 adapter
+
+Core는 벤더 SDK 대신 다음 channel protocol만 제공합니다.
+
+| 채널 | Protocol |
+|---|---|
+| Log | `TraceLogDestination` |
+| Error | `TraceErrorDestination` |
+| Analytics | `TraceAnalyticsDestination` |
+| Performance | `TracePerformanceDestination` |
+| User context | `TraceUserContextDestination` |
+| Diagnostic | `TraceDiagnosticDestination` |
+
+adapter는 필요한 protocol만 구현하고 채널별 builder 메서드로 등록합니다. 한 adapter가 여러 채널을 처리할 때는 같은 `identifier`와 같은 인스턴스를 사용합니다.
+
+```swift
+let analyticsAdapter = MyAnalyticsTraceDestination()
+
+await TraceKitBuilder()
+    .addConsole()
+    .addAnalyticsDestination(analyticsAdapter)
+    .addUserContextDestination(analyticsAdapter)
+    .buildAsShared()
+```
+
+iOS 전용 실제 구현과 콘솔 결과는 [TraceKitDemo 실사용 가이드](./Projects/TraceKitDemo/README.md), adapter 작성 원칙은 [외부 연동 가이드](./Documents/05-외부-연동.md)를 참고하세요.
+
+## TraceKitDemo
+
+`Projects/TraceKitDemo`는 다음 흐름을 실제 화면에서 재현합니다.
+
+- 로그 6단계, typed error, event, screen, user, span, privacy
+- 성공·실패·취소 통합 시나리오와 Timeline 상관관계
+- runtime configuration, Firebase Remote Config, 파일 로그, crash recovery
+- Firebase Analytics/Crashlytics/Performance, Sentry, Mixpanel adapter
+- Firebase·Sentry·Mixpanel 실제 콘솔 결과
+
+[앱 전체 화면과 실행 방법 보기 →](./Projects/TraceKitDemo/README.md)
+
+## 테스트
+
+```bash
+swift test
+```
+
+Demo는 별도 Tuist 프로젝트입니다.
+
+```bash
+cd Projects/TraceKitDemo
+tuist install
+tuist generate --no-open
+xcodebuild test \
+  -workspace TraceKitDemo.xcworkspace \
+  -scheme TraceKitDemo \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
 ## 문서
 
-상세한 사용법은 [Documents](./Documents/) 폴더를 참고하세요.
+- [아키텍처 결정 기록](./Documents/TraceKit_ADR.md)
+- [아키텍처 리뷰](./Documents/TraceKit_Architecture_Review.md)
+- [TraceKitDemo 실사용 가이드](./Projects/TraceKitDemo/README.md)
+- [외부 adapter 작성 가이드](./Projects/TraceKitDemo/Sources/Infrastructure/ADAPTER_GUIDE.md)
 
-- [프로젝트 개요](./Documents/01-프로젝트-개요.md)
-- [아키텍처](./Documents/02-아키텍처.md)
-- [사용법](./Documents/03-사용법.md)
-- [고급 기능](./Documents/04-고급-기능.md)
-- [외부 연동](./Documents/05-외부-연동.md)
-- [런타임 설정](./Documents/06-런타임-설정.md)
-- [데모 앱](./Documents/07-데모-앱.md)
-
-### Firebase 연동 예제
-
-- [외부 연동 가이드](./Documents/05-외부-연동.md)
-  - Analytics, Crashlytics, Performance, Remote Config 연동
-  - 실시간 모니터링 및 원격 설정 관리
-  - 데모 앱에서 실제 구현 예제 확인
-
-## 요구사항
-
-- iOS 15.0+
-- macOS 12.0+
-- tvOS 15.0+
-- watchOS 8.0+
-- visionOS 1.0+
-- Swift 6.0+
-- Xcode 16.0+
-
-## 플랫폼별 특징
-
-| 플랫폼 | Core 패키지 | 기본 파일 경로 | Firebase 데모 |
-|--------|-------------|----------------|---------------|
-| iOS | ✅ | `Library/Caches/Logs` | ✅ |
-| macOS | ✅ | `Library/Logs/<Bundle ID>` | - |
-| tvOS | ✅ | `Library/Caches/Logs` | - |
-| watchOS | ✅ | `Documents/Logs` | - |
-| visionOS | ✅ | `Library/Caches/Logs` | - |
-
-⚠️ watchOS는 저장 공간이 제한적이므로 파일 로그 사용 시 retentionPolicy 설정 권장
-
-## 버전 히스토리
-
-### 1.3.0 (2026-03-29)
-
-- 런타임 설정을 샘플링·버퍼 정책에 연결
-- TraceKitDemo 초기화와 크래시 복구 흐름 정리
-- Firebase Performance·Remote Config 데모 흐름 개선
-
-### 1.2.1 (2026-02-04)
-
-**개선사항**
-- ✨ Variadic Parameters를 사용한 Metadata API 추가
-  - `AnyCodable` 래핑 자동화로 45% 코드 감소
-  - 모든 로그 레벨 (verbose~fatal) 지원
-  - 100% 하위 호환성 유지
-- 📝 12개 신규 테스트 추가
-
-**Before & After**
-```swift
-// Before (기존 방식)
-TraceKit.info(
-    "API 호출",
-    category: "Network",
-    metadata: [
-        "statusCode": AnyCodable(200),
-        "url": AnyCodable("https://...")
-    ]
-)
-
-// After (v1.2.1+)
-TraceKit.info(
-    "API 호출",
-    category: "Network",
-    ("statusCode", 200),
-    ("url", "https://...")
-)
-```
-
-### 1.2.0 (2026-01-27)
-
-**새로운 기능**
-- Firebase 4대 서비스 통합 (Analytics, Crashlytics, Performance, Remote Config)
-- 런타임 동적 설정 변경 기능 (`configure()` API)
-- Firebase Remote Config를 통한 원격 설정 관리
-- 실시간 자동 업데이트 지원 (Console 변경 시 2-3초 내 반영)
-- TraceKitDemo 독립 Tuist 프로젝트로 구성
-
-**개선사항**
-- Swift 6.0 Concurrency 완전 지원
-- Firebase 통합 데모 화면 추가
-- 설정 변경 이력 자동 로깅
-- 외부 연동 모듈 아키텍처 개선
-
-**문서**
-- [외부 연동 가이드](./Documents/05-외부-연동.md) 추가
-- 데모 앱 README 업데이트
-
-### 1.1.0
-
-- 크래시 로그 보존 기능 추가
-- 멀티플랫폼 지원 (iOS, macOS, tvOS, watchOS, visionOS)
-- Launch Argument 런타임 설정
-
-### 1.0.0
-
-- 초기 릴리즈
+`Documents/00-목차.md`부터 `09-멀티플랫폼-지원.md`까지의 문서는 1.x API 기록이며, 현재 async semantic-channel API로의 개정이 완료되지 않았습니다.
 
 ## 라이선스
 
-MIT License - Copyright (c) 2025 Jung Junyoung
-
-자세한 내용은 [LICENSE](LICENSE) 파일을 참조하세요.
-
----
-
-## 플랫폼별 사용 예시
-
-### macOS
-
-```swift
-import TraceKit
-
-@main
-struct MyMacApp: App {
-    init() {
-        Task {
-            let logger = await TraceKitBuilder()
-                .addConsole()
-                .addOSLog()
-                .addFile() // ~/Library/Logs/BundleID/에 저장
-                .buildAsShared()
-        }
-    }
-    
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-```
-
-### watchOS
-
-```swift
-import TraceKit
-
-@main
-struct MyWatchApp: App {
-    init() {
-        Task {
-            // watchOS는 저장 공간이 제한적이므로 보관 정책 설정
-            let retentionPolicy = TraceFileRetentionPolicy(
-                retentionDays: 3,
-                maxFileSize: 512 * 1024, // 512KB
-                maxTotalSize: 2 * 1024 * 1024 // 2MB
-            )
-            
-            let logger = await TraceKitBuilder()
-                .addConsole()
-                .addOSLog()
-                .addFile(retentionPolicy: retentionPolicy)
-                .buildAsShared()
-        }
-    }
-    
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-```
-
-### tvOS
-
-```swift
-import TraceKit
-
-@main
-struct MyTVApp: App {
-    init() {
-        Task {
-            let logger = await TraceKitBuilder()
-                .addConsole()
-                .addOSLog()
-                .buildAsShared()
-            
-            await TraceKit.async.info("tvOS 앱 시작", category: "App")
-        }
-    }
-    
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-```
-
-### visionOS
-
-```swift
-import TraceKit
-
-@main
-struct MyVisionApp: App {
-    init() {
-        Task {
-            let logger = await TraceKitBuilder()
-                .addConsole()
-                .addOSLog()
-                .addFile()
-                .withDefaultSanitizer()
-                .buildAsShared()
-            
-            await TraceKit.async.info("visionOS 앱 시작", category: "App")
-        }
-    }
-    
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
-    }
-}
-```
+MIT License. 자세한 내용은 [LICENSE](LICENSE)를 참고하세요.
