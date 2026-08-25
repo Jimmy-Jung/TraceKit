@@ -199,21 +199,25 @@ final class RemoteConfigControlViewModel: ObservableObject {
     /// 긴급 디버깅 모드 시나리오
     func demonstrateEmergencyDebug() {
         // 실제로는 Firebase Console에서 수동으로 변경해야 함
-        TraceKit.info(
+        TraceLog.info(
             "긴급 디버깅 모드 시나리오",
             category: "RemoteConfig",
-            ("scenario", "emergency_debug"),
-            ("action", "Firebase Console에서 tracekit_min_level을 'verbose'로 변경하세요")
+            metadata: [
+                "scenario": .string("emergency_debug"),
+                "action": .string("Firebase Console에서 tracekit_min_level을 'verbose'로 변경하세요"),
+            ]
         )
     }
     
     /// A/B 테스트 시나리오
     func demonstrateABTest() {
-        TraceKit.info(
+        TraceLog.info(
             "A/B 테스트 시나리오",
             category: "RemoteConfig",
-            ("scenario", "ab_test"),
-            ("action", "Firebase Console에서 조건부 값을 설정하세요")
+            metadata: [
+                "scenario": .string("ab_test"),
+                "action": .string("Firebase Console에서 조건부 값을 설정하세요"),
+            ]
         )
     }
     

@@ -12,11 +12,15 @@ struct TraceKitDemoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if isConfigured {
-                    MainTabView()
-                } else {
-                    ProgressView("TraceKit 초기화 중...")
+            // scene별 TraceContextID를 environment로 하위 전파한다 (§4.9.5, R-6).
+            // 하위 뷰는 @Environment(\.traceContextID)로 읽는다.
+            TraceContextScope {
+                Group {
+                    if isConfigured {
+                        MainTabView()
+                    } else {
+                        ProgressView("TraceKit 초기화 중...")
+                    }
                 }
             }
                 .preferredColorScheme(.dark)
@@ -24,7 +28,7 @@ struct TraceKitDemoApp: App {
                     guard !isConfigured else { return }
 
                     await TraceKitSetup.configure()
-                    await TraceKit.async.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
+                    await TraceKit.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
                     isConfigured = true
                 }
         }

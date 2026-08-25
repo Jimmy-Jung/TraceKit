@@ -1,122 +1,128 @@
 // FirebaseAnalyticsTraceDestination.swift
 // TraceKitDemo
 //
-// Created by jimmy on 2026-01-22.
+// Created by JunyoungJung on 2026-08-25.
 
+import FirebaseAnalytics
 import Foundation
 import TraceKit
-import FirebaseAnalytics
 
-/// Firebase Analytics와 연동하는 TraceDestination
+/// Firebase Analytics(GA4) 레퍼런스 어댑터
 ///
-/// TraceKit의 특정 레벨 로그를 Firebase Analytics 이벤트로 전송합니다.
-/// 에러 패턴 분석, 사용자 행동 추적, BigQuery 연동에 활용됩니다.
+/// 지원 채널: 분석(이벤트 + 화면).
 ///
-/// ## 전송 정책
-/// - `.error`: `trace_error` 이벤트로 전송
-/// - `.critical`: `trace_critical` 이벤트로 전송
-/// - 나머지 레벨: 전송하지 않음 (과도한 이벤트 방지)
+/// ## 화면 추적은 예약 이벤트로 보낸다
+/// GA는 화면을 예약 이벤트 `screen_view` + 예약 파라미터로만 집계한다.
+/// 범용 `logEvent("screen")`으로는 화면 리포트(체류·경로)에 잡히지 않는다.
 ///
-/// ## Analytics 이벤트 파라미터
-/// - `level`: 로그 레벨 (error, critical)
-/// - `category`: 로그 카테고리
-/// - `message`: 로그 메시지 (최대 100자)
-/// - `timestamp`: ISO8601 타임스탬프
+/// ## 자동 수집과 이중 집계 방지
+/// `Info.plist`에 `FirebaseAutomaticScreenReportingEnabled = false`를 넣어
+/// **화면 자동 보고만** 끄고 `TraceKit.trackScreen()`으로 단일화한다.
+/// 전체 수집(`FIREBASE_ANALYTICS_COLLECTION_ENABLED`)은 끄지 않는다 —
+/// `first_open`·`session_start` 같은 자동 이벤트까지 죽어 세션·리텐션 리포트가 사라진다.
 ///
-/// ## 사용 예시
-/// ```swift
-/// let destination = FirebaseAnalyticsTraceDestination()
-/// await TraceKitBuilder()
-///     .addDestination(destination)
-///     .buildAsShared()
-/// ```
-actor FirebaseAnalyticsTraceDestination: TraceDestination {
-    private let maxMessageLength = 100
-    
-    // MARK: - TraceDestination
-    
-    nonisolated var identifier: String { "firebase.analytics" }
-    var minLevel: TraceLevel = .error
-    var isEnabled: Bool = true
-    
-    /// TraceMessage를 Analytics 이벤트로 전송
-    ///
-    /// `.error`, `.critical` 레벨만 전송하여 이벤트 할당량을 절약합니다.
-    ///
-    /// - Parameter message: 기록할 TraceMessage
-    func log(_ message: TraceMessage) async {
-        guard shouldLog(message) else { return }
-        
-        let eventName = eventName(for: message.level)
-        let parameters = buildParameters(from: message)
-        
-        Analytics.logEvent(eventName, parameters: parameters)
-        
-        updateUserProperties(message.userContext)
+/// ## GA 제약
+/// 이름 40자·파라미터 25개·파라미터 값 100자. 어댑터가 절단하고 경고를 남긴다.
+/// 벤더 예약 접두사(`firebase_`, `ga_`, `google_`) 이벤트는 거부한다.
+///
+/// 자세한 규약은 [ADAPTER_GUIDE.md](ADAPTER_GUIDE.md) 참고.
+actor FirebaseAnalyticsTraceDestination: TraceAnalyticsDestination {
+    nonisolated let identifier = "firebase.analytics"
+
+    /// GA 이벤트 이름 최대 길이
+    private let maxEventNameLength = 40
+
+    /// GA 파라미터 최대 개수
+    private let maxParameterCount = 25
+
+    /// GA 파라미터 문자열 값 최대 길이
+    private let maxParameterValueLength = 100
+
+    /// 벤더 예약 접두사
+    private let reservedPrefixes = ["firebase_", "ga_", "google_"]
+
+    /// 거부·절단 경고 핸들러 (기본은 stderr 출력)
+    private let warn: @Sendable (String) -> Void
+
+    init(warn: @escaping @Sendable (String) -> Void = { message in
+        fputs("⚠️ [FirebaseAnalytics] \(message)\n", stderr)
+    }) {
+        self.warn = warn
     }
-    
-    /// TraceLevel에 대응하는 Analytics 이벤트 이름 반환
-    private func eventName(for level: TraceLevel) -> String {
-        switch level {
-        case .error: return "trace_error"
-        case .fatal: return "trace_fatal"
-        default: return "trace_event"
+
+    // MARK: - 이벤트
+
+    func track(_ event: TraceEvent) async {
+        guard let name = validatedEventName(event.name) else { return }
+        Analytics.logEvent(name, parameters: parameters(from: event.properties))
+    }
+
+    // MARK: - 화면
+
+    func track(_ screen: TraceScreenView) async {
+        var parameters = parameters(from: screen.properties)
+
+        // 예약 파라미터가 있어야 GA 화면 리포트에 집계된다.
+        parameters[AnalyticsParameterScreenName] = truncate(screen.name)
+        if let screenClass = screen.screenClass {
+            parameters[AnalyticsParameterScreenClass] = truncate(screenClass)
+        }
+        if let previousScreen = screen.previousScreen {
+            parameters["previous_screen"] = truncate(previousScreen)
+        }
+
+        Analytics.logEvent(AnalyticsEventScreenView, parameters: parameters)
+    }
+
+    // MARK: - Private
+
+    /// GA 제약을 검사하고 필요하면 절단한다. 예약 접두사는 거부한다.
+    private func validatedEventName(_ name: String) -> String? {
+        let lowercased = name.lowercased()
+        if let reserved = reservedPrefixes.first(where: { lowercased.hasPrefix($0) }) {
+            warn("예약 접두사 '\(reserved)'를 쓴 이벤트 '\(name)'를 전송하지 않습니다")
+            return nil
+        }
+
+        guard name.count > maxEventNameLength else { return name }
+
+        let truncated = String(name.prefix(maxEventNameLength))
+        warn("이벤트 이름이 \(maxEventNameLength)자를 넘어 '\(truncated)'로 절단했습니다")
+        return truncated
+    }
+
+    private func parameters(from properties: [String: TraceMetadataValue]) -> [String: Any] {
+        var result: [String: Any] = [:]
+
+        // 파라미터 개수 제한을 결정적으로 적용하기 위해 키를 정렬한다.
+        for key in properties.keys.sorted() {
+            guard let value = properties[key] else { continue }
+
+            guard result.count < maxParameterCount else {
+                warn("파라미터가 \(maxParameterCount)개를 넘어 '\(key)' 이후를 버렸습니다")
+                break
+            }
+
+            result[key] = analyticsValue(for: value)
+        }
+
+        return result
+    }
+
+    /// GA는 문자열·숫자만 파라미터로 받는다. 컬렉션은 문자열로 접는다.
+    private func analyticsValue(for value: TraceMetadataValue) -> Any {
+        switch value {
+        case let .int(number): return number
+        case let .double(number): return number
+        case let .string(text): return truncate(text)
+        case let .bool(flag): return flag ? 1 : 0
+        case .null: return ""
+        case .array, .dictionary: return truncate(value.description)
         }
     }
-    
-    /// TraceMessage에서 Analytics 파라미터 추출
-    private func buildParameters(from message: TraceMessage) -> [String: Any] {
-        var parameters: [String: Any] = [
-            "level": message.level.name,
-            "category": message.category,
-            "timestamp": ISO8601DateFormatter().string(from: message.timestamp)
-        ]
-        
-        let truncatedMessage = truncateMessage(message.message)
-        parameters["message"] = truncatedMessage
-        
-        return parameters
-    }
-    
-    /// 메시지를 최대 길이로 제한
-    ///
-    /// Firebase Analytics는 파라미터 값 길이에 제한이 있습니다.
-    private func truncateMessage(_ message: String) -> String {
-        if message.count <= maxMessageLength {
-            return message
-        }
-        
-        let truncated = String(message.prefix(maxMessageLength - 3))
-        return "\(truncated)..."
-    }
-    
-    /// 사용자 컨텍스트를 Analytics User Properties로 동기화
-    private func updateUserProperties(_ context: UserContext?) {
-        guard let context = context else { return }
-        
-        if let userId = context.userId {
-            Analytics.setUserID(userId)
-        }
-        
-        for (key, value) in context.customAttributes {
-            Analytics.setUserProperty(
-                String(describing: value.value),
-                forName: sanitizePropertyName(key)
-            )
-        }
-    }
-    
-    /// User Property 이름을 Firebase 규칙에 맞게 정제
-    ///
-    /// Firebase Analytics User Property 이름 규칙:
-    /// - 24자 이내
-    /// - 알파벳으로 시작
-    /// - 알파벳, 숫자, 언더스코어만 허용
-    private func sanitizePropertyName(_ name: String) -> String {
-        let sanitized = name
-            .prefix(24)
-            .replacingOccurrences(of: "[^a-zA-Z0-9_]", with: "_", options: .regularExpression)
-        
-        return String(sanitized)
+
+    private func truncate(_ text: String) -> String {
+        guard text.count > maxParameterValueLength else { return text }
+        return String(text.prefix(maxParameterValueLength))
     }
 }

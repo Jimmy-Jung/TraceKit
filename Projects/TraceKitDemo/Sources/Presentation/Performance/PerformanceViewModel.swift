@@ -28,7 +28,7 @@ final class PerformanceViewModel: ObservableObject {
         let startTime = Date()
 
         // measure() API 사용 - 자동으로 span 시작/종료 및 Firebase 전송
-        _ = await TraceKit.async.measure(name: "데이터_로딩_시뮬레이션") {
+        _ = await TraceKit.measure(name: "데이터_로딩_시뮬레이션", category: "Performance") {
             await simulateNetworkRequest(delay: 1.5)
         }
 
@@ -53,12 +53,15 @@ final class PerformanceViewModel: ObservableObject {
         let startTime = Date()
 
         // Parent span
-        let parentId = await TraceKit.async.startSpan(name: "전체 프로세스")
+        let parentSpan = await TraceKit.startSpan(name: "전체 프로세스")
 
         // Child span 1
-        let child1Id = await TraceKit.async.startSpan(name: "데이터 페칭", parentId: parentId)
+        let child1Span = await TraceKit.startSpan(
+            name: "데이터 페칭",
+            metadata: ["parent_span": .string(parentSpan.name)]
+        )
         await simulateNetworkRequest(delay: 0.5)
-        await TraceKit.async.endSpan(id: child1Id)
+        await TraceKit.endSpan(child1Span)
 
         let result1 = MeasurementResult(
             name: "  └ 데이터 페칭",
@@ -68,9 +71,12 @@ final class PerformanceViewModel: ObservableObject {
         results.insert(result1, at: 0)
 
         // Child span 2
-        let child2Id = await TraceKit.async.startSpan(name: "데이터 파싱", parentId: parentId)
+        let child2Span = await TraceKit.startSpan(
+            name: "데이터 파싱",
+            metadata: ["parent_span": .string(parentSpan.name)]
+        )
         await simulateProcessing(delay: 0.3)
-        await TraceKit.async.endSpan(id: child2Id)
+        await TraceKit.endSpan(child2Span)
 
         let result2 = MeasurementResult(
             name: "  └ 데이터 파싱",
@@ -80,9 +86,12 @@ final class PerformanceViewModel: ObservableObject {
         results.insert(result2, at: 0)
 
         // Child span 3
-        let child3Id = await TraceKit.async.startSpan(name: "UI 업데이트", parentId: parentId)
+        let child3Span = await TraceKit.startSpan(
+            name: "UI 업데이트",
+            metadata: ["parent_span": .string(parentSpan.name)]
+        )
         await simulateUIUpdate(delay: 0.2)
-        await TraceKit.async.endSpan(id: child3Id)
+        await TraceKit.endSpan(child3Span)
 
         let result3 = MeasurementResult(
             name: "  └ UI 업데이트",
@@ -92,7 +101,7 @@ final class PerformanceViewModel: ObservableObject {
         results.insert(result3, at: 0)
 
         // End parent
-        await TraceKit.async.endSpan(id: parentId)
+        await TraceKit.endSpan(parentSpan)
 
         let totalDuration = Date().timeIntervalSince(startTime)
         let parentResult = MeasurementResult(
@@ -114,26 +123,31 @@ final class PerformanceViewModel: ObservableObject {
 
         let startTime = Date()
 
-        TraceKit.info("무거운 작업 시작", category: "Performance")
+        TraceLog.info("무거운 작업 시작", category: "Performance")
 
         // 전체 작업을 span으로 감싸기
-        let parentSpanId = await TraceKit.async.startSpan(name: "병렬_작업_전체")
+        let parentSpan = await TraceKit.startSpan(name: "병렬_작업_전체")
 
-        // 각 서브태스크도 span으로 추적 (부모 span 연결)
+        // 각 서브태스크도 span으로 추적한다.
+        // 새 모델에는 parentId 축이 없으므로 부모 관계는 metadata로 표현한다.
+        let parentName = parentSpan.name
         await withTaskGroup(of: Void.self) { group in
             for i in 1 ... 5 {
                 group.addTask {
-                    _ = await TraceKit.async.measure(name: "서브태스크_\(i)", parentId: parentSpanId) {
+                    _ = await TraceKit.measure(
+                        name: "서브태스크_\(i)",
+                        metadata: ["parent_span": .string(parentName)]
+                    ) {
                         await self.simulateProcessing(delay: 0.3)
                     }
                 }
             }
         }
 
-        await TraceKit.async.endSpan(id: parentSpanId)
+        await TraceKit.endSpan(parentSpan)
 
         let duration = Date().timeIntervalSince(startTime)
-        TraceKit.info("무거운 작업 완료: \(String(format: "%.2f", duration))초", category: "Performance")
+        TraceLog.info("무거운 작업 완료: \(String(format: "%.2f", duration))초", category: "Performance")
 
         let result = MeasurementResult(
             name: "병렬 작업 (5개 서브태스크)",
@@ -155,38 +169,38 @@ final class PerformanceViewModel: ObservableObject {
         let startTime = Date()
 
         // Parent span
-        let parentId = await TraceKit.async.tracer.startSpan(name: "user_data_fetch")
+        let parentSpan = await TraceKit.startSpan(name: "user_data_fetch")
 
         // Child span 1: API 호출
-        let apiSpanId = await TraceKit.async.tracer.startSpan(
+        let apiSpan = await TraceKit.startSpan(
             name: "api_request",
-            parentId: parentId
+            metadata: ["parent_span": .string(parentSpan.name)]
         )
         await simulateNetworkRequest(delay: 0.8)
-        await TraceKit.async.tracer.endSpan(id: apiSpanId)
+        await TraceKit.endSpan(apiSpan)
 
         // Child span 2: 데이터 변환
-        let transformSpanId = await TraceKit.async.tracer.startSpan(
+        let transformSpan = await TraceKit.startSpan(
             name: "data_transform",
-            parentId: parentId
+            metadata: ["parent_span": .string(parentSpan.name)]
         )
         await simulateProcessing(delay: 0.4)
-        await TraceKit.async.tracer.endSpan(id: transformSpanId)
+        await TraceKit.endSpan(transformSpan)
 
         // Child span 3: 캐시 저장
-        let cacheSpanId = await TraceKit.async.tracer.startSpan(
+        let cacheSpan = await TraceKit.startSpan(
             name: "cache_save",
-            parentId: parentId
+            metadata: ["parent_span": .string(parentSpan.name)]
         )
         await simulateProcessing(delay: 0.3)
-        await TraceKit.async.tracer.endSpan(id: cacheSpanId)
+        await TraceKit.endSpan(cacheSpan)
 
-        // Parent span 종료 - 모든 span이 자동으로 Firebase에 전송됨
-        await TraceKit.async.tracer.endSpan(id: parentId)
+        // Parent span 종료 — 어댑터가 spanEnded에서 native handle을 닫는다
+        await TraceKit.endSpan(parentSpan)
 
         let duration = Date().timeIntervalSince(startTime)
 
-        TraceKit.info(
+        TraceLog.info(
             "복합 Span 자동 전송 완료 (parent + 3 children)",
             category: "Performance"
         )

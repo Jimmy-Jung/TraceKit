@@ -15,21 +15,20 @@ final class LogGeneratorViewModel: ObservableObject {
 
     let categories = ["Default", "Network", "Auth", "UI", "Database", "Analytics"]
 
-    private var sampleMetadata: [String: AnyCodable] {
+    private var sampleMetadata: [String: TraceMetadataValue] {
         [
-            "userId": AnyCodable("user_12345"),
-            "sessionId": AnyCodable(UUID().uuidString),
-            "timestamp": AnyCodable(Date().timeIntervalSince1970),
+            "userId": .string("user_12345"),
+            "sessionId": .string(UUID().uuidString),
+            "timestamp": .double(Date().timeIntervalSince1970),
         ]
     }
     
-    // Note: sampleMetadata는 조건부 사용을 위해 기존 API 유지
 
     func log(level: TraceLevel) {
         let message = customMessage.isEmpty ? sampleMessage(for: level) : customMessage
         let metadata = includeMetadata ? sampleMetadata : nil
 
-        TraceKit.log(
+        TraceLog.log(
             level: level,
             message,
             category: selectedCategory,
@@ -46,7 +45,7 @@ final class LogGeneratorViewModel: ObservableObject {
     func logAllLevels() {
         Task {
             for level in TraceLevel.allCases {
-                TraceKit.log(
+                TraceLog.log(
                     level: level,
                     sampleMessage(for: level),
                     category: selectedCategory
@@ -59,7 +58,7 @@ final class LogGeneratorViewModel: ObservableObject {
     // MARK: - Network Logging Examples
 
     func logNetworkRequest() {
-        let requestMetadata: [String: AnyCodable] = [
+        let requestMetadata: [String: TraceMetadataValue] = [
             "method": "GET",
             "url": "https://api.example.com/users/123",
             "headers": [
@@ -70,7 +69,7 @@ final class LogGeneratorViewModel: ObservableObject {
             "timeout": 30.0,
         ]
 
-        TraceKit.debug(
+        TraceLog.debug(
             "API 요청 시작",
             category: "Network",
             metadata: requestMetadata
@@ -83,7 +82,7 @@ final class LogGeneratorViewModel: ObservableObject {
     }
 
     func logNetworkResponse() {
-        let responseMetadata: [String: AnyCodable] = [
+        let responseMetadata: [String: TraceMetadataValue] = [
             "statusCode": 200,
             "url": "https://api.example.com/users/123",
             "duration": 0.234,
@@ -99,7 +98,7 @@ final class LogGeneratorViewModel: ObservableObject {
             ],
         ]
 
-        TraceKit.info(
+        TraceLog.info(
             "API 응답 성공",
             category: "Network",
             metadata: responseMetadata
@@ -112,7 +111,7 @@ final class LogGeneratorViewModel: ObservableObject {
     }
 
     func logNetworkError() {
-        let errorMetadata: [String: AnyCodable] = [
+        let errorMetadata: [String: TraceMetadataValue] = [
             "statusCode": 401,
             "url": "https://api.example.com/users/123",
             "duration": 0.156,
@@ -128,7 +127,7 @@ final class LogGeneratorViewModel: ObservableObject {
             "retryCount": 0,
         ]
 
-        TraceKit.error(
+        TraceLog.error(
             "API 요청 실패: 인증 오류",
             category: "Network",
             metadata: errorMetadata
@@ -143,7 +142,7 @@ final class LogGeneratorViewModel: ObservableObject {
     func logNetworkFullCycle() {
         Task {
             // 1. Request (중첩된 dictionary는 기존 API 사용)
-            TraceKit.debug(
+            TraceLog.debug(
                 "API 요청 시작",
                 category: "Network",
                 metadata: [
@@ -160,7 +159,7 @@ final class LogGeneratorViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 500_000_000)
 
             // 2. Response (중첩된 dictionary는 기존 API 사용)
-            TraceKit.info(
+            TraceLog.info(
                 "API 응답 수신",
                 category: "Network",
                 metadata: [
@@ -178,11 +177,13 @@ final class LogGeneratorViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 200_000_000)
 
             // 3. Completion - 새 API 사용 가능 ✅
-            TraceKit.verbose(
+            TraceLog.verbose(
                 "주문 처리 완료",
                 category: "Network",
-                ("orderId", "ORD-2025-001234"),
-                ("processingTime", 0.712)
+                metadata: [
+                    "orderId": .string("ORD-2025-001234"),
+                    "processingTime": .double(0.712),
+                ]
             )
         }
     }

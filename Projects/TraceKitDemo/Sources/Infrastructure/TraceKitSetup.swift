@@ -1,35 +1,53 @@
 // TraceKitSetup.swift
 // TraceKitDemo
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
-import FirebaseAnalytics
 import FirebaseCore
 import FirebaseCrashlytics
-import FirebaseRemoteConfig
 import Foundation
 import TraceKit
+import UIKit
 
-/// TraceKit 초기화 설정
+#if canImport(Sentry)
+    import Sentry
+#endif
+
+/// 데모 앱의 TraceKit 구성 진입점
 ///
-/// 데모 앱에서 사용할 TraceKit을 구성합니다.
-/// - OSLog 출력 (PrettyTraceFormatter.verbose)
-/// - File 출력 (JSONTraceFormatter)
-/// - InMemoryTraceDestination
-/// - Firebase Crashlytics / Analytics / Performance
-/// - Firebase Remote Config
-/// - CrashTracePreserver
+/// §4.9.1 "앱 초기화 — SwiftUI 앱 풀 스택 구성"의 레퍼런스 구현이다.
+///
+/// 슬롯 구성:
+/// - 로깅: OSLog · File(bounded buffer) · InMemory(로그 뷰어)
+/// - 크래시/에러: Firebase Crashlytics (에러 + breadcrumb + 사용자 컨텍스트)
+/// - 분석: Firebase Analytics
+/// - 성능: Firebase Performance (spanStarted/spanEnded lifecycle)
+/// - 제어 평면: Firebase Remote Config provider
+/// - 진단 입력: MetricKit source
 enum TraceKitSetup {
     static let crashPreserver = CrashTracePreserver(preserveCount: 100)
 
     @MainActor
-    private(set) static var isFirebaseConfigured: Bool = false
+    private(set) static var isFirebaseConfigured = false
 
     @MainActor
     private(set) static var recoveredCrashLogs: [TraceMessage] = []
 
     @MainActor
     private static var cachedRemoteConfigManager: FirebaseRemoteConfigManager?
+
+    /// 성능 어댑터 — 앱 종료 시 열린 native handle 정리를 위해 유지한다 (리뷰 M3)
+    @MainActor
+    private static var performanceDestination: FirebasePerformanceTraceDestination?
+
+    #if canImport(Sentry)
+        /// Sentry 어댑터 — 크래시 슬롯 2번째 벤더 (DoD 2 추상화 검증)
+        @MainActor
+        private static var sentryDestination: SentryTraceDestination?
+    #endif
+
+    @MainActor
+    private static var terminationObserver: NSObjectProtocol?
 
     @MainActor
     static var remoteConfigManager: FirebaseRemoteConfigManager? {
@@ -38,62 +56,142 @@ enum TraceKitSetup {
         if cachedRemoteConfigManager == nil {
             cachedRemoteConfigManager = FirebaseRemoteConfigManager()
         }
-
         return cachedRemoteConfigManager
     }
 
+    // MARK: - 구성
+
     @MainActor
     static func configure() async {
-        let isFirebaseConfigured = configureFirebase()
-        Self.isFirebaseConfigured = isFirebaseConfigured
+        let firebaseReady = configureFirebase()
+        isFirebaseConfigured = firebaseReady
 
-        if !isFirebaseConfigured {
+        if !firebaseReady {
             cachedRemoteConfigManager = nil
-        }
-
-        await FirebaseIntegrationRuntime.shared.setPerformanceEnabled(isFirebaseConfigured)
-
-        if let remoteConfigManager = remoteConfigManager {
-            await remoteConfigManager.fetchAndActivate()
         }
 
         await checkPreviousCrash()
 
-        let stream = TraceStream.shared
-        let inMemoryDestination = InMemoryTraceDestination(stream: stream)
-        let builder = TraceKitBuilder()
-            .addOSLog(
-                subsystem: "com.tracekit.TraceKitDemo",
-                minLevel: .debug,
-                formatter: PrettyTraceFormatter.verbose
-            )
-            .addFile(
-                minLevel: .debug,
-                retentionPolicy: .default
-            )
-            .addDestination(inMemoryDestination)
-            .with(configuration: .debug)
-            .withDefaultSanitizer()
-            .withCrashPreserver(crashPreserver)
+        // ① 개인정보 경계 — 빌더에서 고정, 프로세스 수명 동안 불변 (원칙 8)
+        //    Remote Config가 이 경계를 완화할 수 없다 (R-5)
+        var privacy = TracePrivacyPolicy(
+            allowsUserIdentifier: true,
+            allowsPersistence: true,
+            unknownErrorPolicy: .replaceWithSafeEnvelope
+        )
+        // 마스킹 스위치는 런타임 설정이 아니라 빌드 시점 결정이다.
+        // DEBUG 전용 — Release에 남기면 로컬 도구로 트리거 가능한 킬스위치가 된다 (리뷰 M1).
+        #if DEBUG
+            if LaunchArgumentParser.isMaskingDisabled() {
+                privacy = privacy.with(sanitizer: nil)
+            }
+        #endif
 
-        if isFirebaseConfigured {
-            builder
-                .addDestination(FirebaseCrashlyticsTraceDestination())
-                .addDestination(FirebaseAnalyticsTraceDestination())
-                .addDestination(FirebasePerformanceTraceDestination())
+        var builder = TraceKitBuilder()
+            .withPrivacyPolicy(privacy)
+            .withConfiguration(.debug)
+            .withDefaultContextProvider(environment: .debug)
+            .withCrashPreserver(crashPreserver)
+            .applyLaunchArguments()
+            // ② 로깅 슬롯 — 코어 내장. 파일만 bounded buffer (M-8)
+            .addLogDestination(
+                OSTraceDestination(
+                    subsystem: "com.tracekit.TraceKitDemo",
+                    formatter: PrettyTraceFormatter.verbose
+                ),
+                policy: DestinationPolicy(minimumLevel: .debug)
+            )
+            .addLogDestination(
+                FileTraceDestination(
+                    fileManager: TraceFileManager(baseDirectory: nil, retentionPolicy: .default)
+                ),
+                policy: DestinationPolicy(minimumLevel: .debug),
+                buffering: .bounded(maxCount: 100, flushEvery: 5)
+            )
+            .addLogDestination(InMemoryTraceDestination(stream: TraceStream.shared))
+
+        if firebaseReady {
+            // ③ 벤더 슬롯 — 어댑터는 앱 Infrastructure 소유 (DIP)
+            //    같은 identifier의 두 채널은 하나의 ordered lane을 공유한다.
+            let crashlytics = FirebaseCrashlyticsTraceDestination()
+
+            let performance = FirebasePerformanceTraceDestination()
+            performanceDestination = performance
+
+            builder = builder
+                .addLogDestination(crashlytics, policy: DestinationPolicy(minimumLevel: .debug))
+                .addErrorDestination(crashlytics, policy: DestinationPolicy(minimumLevel: .warning))
+                .addUserContextDestination(crashlytics)
+                .addAnalyticsDestination(FirebaseAnalyticsTraceDestination())
+                .addPerformanceDestination(performance)
+
+            if let manager = remoteConfigManager {
+                // ④ 제어 평면 슬롯 — Firebase가 빠져도 provider만 갈아끼우면 된다 (§4.6)
+                builder = builder.withConfigProvider(manager.configProvider)
+            }
         }
+
+        // ③-b Sentry 슬롯 — Resources/Sentry.plist(DSN)가 있을 때만 활성.
+        //     GoogleService-Info와 같은 파일 존재 게이트 패턴.
+        //     같은 identifier의 네 채널이 하나의 ordered lane을 공유한다 (§4.9.10).
+        #if canImport(Sentry)
+            if configureSentry() {
+                let sentry = SentryTraceDestination()
+                sentryDestination = sentry
+
+                builder = builder
+                    .addLogDestination(sentry, policy: DestinationPolicy(minimumLevel: .info))
+                    .addErrorDestination(
+                        sentry,
+                        policy: DestinationPolicy(
+                            minimumLevel: .warning,
+                            sampleRate: 1.0,
+                            rateLimit: .perMinute(60)   // 이벤트 과금 벤더 — 크래시 루프 방어 (§4.5)
+                        )
+                    )
+                    .addPerformanceDestination(sentry)
+                    .addUserContextDestination(sentry)
+            }
+        #endif
 
         _ = await builder.buildAsShared()
-        await crashPreserver.installSignalHandlers()
 
-        if let remoteConfigManager = remoteConfigManager {
-            await remoteConfigManager.applyToTraceKit()
-            await remoteConfigManager.startRealtimeUpdates()
-            print("✅ [Remote Config] 실시간 업데이트 활성화")
+        // ⑤ 크래시 마커 — 명시적 옵트인. sigaction 체이닝으로 벤더 핸들러와 공존 (C-2)
+        await TraceKit.installSignalHandlers()
+
+        // scene 종료 시 화면 컨텍스트 정리 — 저장소 무한 성장 방지 (리뷰 M4)
+        TraceScreenContextLifecycle.startObservingSceneDisconnects()
+
+        // 앱 종료 시 열린 스팬 native handle 정리 (리뷰 M3)
+        if terminationObserver == nil {
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willTerminateNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { await performanceDestination?.cancelOpenTraces() }
+                #if canImport(Sentry)
+                    Task { await sentryDestination?.cancelOpenTransactions() }
+                #endif
+            }
         }
 
-        print("✅ [CrashTracePreserver] 시그널 핸들러 설치 완료")
+        // ⑥ OOM·hang 진단 입력 source (§3.4)
+        //    벤더 SDK가 같은 MetricKit payload를 자동 수집한다면 진단 destination 등록을
+        //    생략해 이중 보고를 막는다. 데모는 진단 destination을 등록하지 않으므로
+        //    payload는 로그·크래시 슬롯의 문맥으로만 남는다.
+        MetricKitDiagnosticSource.shared.start()
+
+        if let manager = remoteConfigManager {
+            await manager.fetchAndActivate()
+        }
+
+        await TraceKit.info("TraceKit 구성 완료", category: "TraceKit", metadata: [
+            "firebase": .bool(firebaseReady),
+        ])
     }
+
+    // MARK: - Firebase
 
     @MainActor
     private static func configureFirebase() -> Bool {
@@ -104,29 +202,59 @@ enum TraceKitSetup {
 
         if FirebaseApp.app() == nil {
             FirebaseApp.configure()
-            print("✅ [Firebase] 초기화 완료")
         }
 
         Crashlytics.crashlytics().setCrashlyticsCollectionEnabled(true)
-        print("✅ [Firebase Crashlytics] 활성화")
         return true
     }
+
+    // MARK: - Sentry
+
+    #if canImport(Sentry)
+        /// Sentry SDK 초기화. `Resources/Sentry.plist`의 DSN이 있어야 활성.
+        ///
+        /// - Note: Sentry의 자체 크래시 핸들러는 기본값 그대로 둔다.
+        ///   TraceKit 시그널 핸들러가 sigaction 체이닝으로 공존한다(C-2) —
+        ///   실기기 공존 검증(DoD 4)이 바로 이 조합을 대상으로 한다.
+        @MainActor
+        private static func configureSentry() -> Bool {
+            guard
+                let url = Bundle.main.url(forResource: "Sentry", withExtension: "plist"),
+                let data = try? Data(contentsOf: url),
+                let plist = try? PropertyListSerialization.propertyList(
+                    from: data, options: [], format: nil
+                ) as? [String: Any],
+                let dsn = plist["DSN"] as? String,
+                !dsn.isEmpty,
+                !dsn.contains("examplePublicKey")   // example 파일 그대로 복사한 경우 방어
+            else {
+                print("ℹ️ [Sentry] Sentry.plist 없음 또는 DSN 미설정, Sentry 슬롯 비활성")
+                return false
+            }
+
+            SentrySDK.start { options in
+                options.dsn = dsn
+                // 스팬이 실제 전송되려면 트레이싱 샘플링이 필요하다 (기본 0 = 비활성)
+                options.tracesSampleRate = 1.0
+                // 화면·터치 자동 계측은 켜지 않는다 — TraceKit 수동 계측과의
+                // 이중 집계 방지 (원칙 3, ADAPTER_GUIDE §2-5)
+                options.enableAutoPerformanceTracing = false
+                options.enableUserInteractionTracing = false
+            }
+
+            print("✅ [Sentry] 초기화 완료")
+            return true
+        }
+    #endif
+
+    // MARK: - 크래시 복구
 
     @MainActor
     private static func checkPreviousCrash() async {
         do {
-            if let logs = try await crashPreserver.recover() {
-                recoveredCrashLogs = logs
-                print("⚠️ [CrashTracePreserver] 이전 크래시 감지: \(logs.count)개 로그 복구됨")
-
-                for log in logs.prefix(5) {
-                    print("  - [\(log.level.name)] \(log.message)")
-                }
-
-                if logs.count > 5 {
-                    print("  ... 외 \(logs.count - 5)개")
-                }
-            }
+            guard let logs = try await crashPreserver.recover() else { return }
+            recoveredCrashLogs = logs
+            print("⚠️ [CrashTracePreserver] 이전 크래시 감지: \(logs.count)개 로그 복구됨")
         } catch {
             print("⚠️ [CrashTracePreserver] 크래시 로그 복구 실패: \(error)")
         }
@@ -137,15 +265,9 @@ enum TraceKitSetup {
         recoveredCrashLogs = []
     }
 
-    @MainActor
-    static func registerSignalHandlers() {
-        Task {
-            await crashPreserver.installSignalHandlers()
-        }
-    }
-
     static var logDirectory: URL {
-        let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        return cachesDir.appendingPathComponent("Logs", isDirectory: true)
+        let cachesDirectory = FileManager.default
+            .urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return cachesDirectory.appendingPathComponent("Logs", isDirectory: true)
     }
 }

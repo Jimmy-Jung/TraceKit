@@ -40,13 +40,15 @@ final class AnalyticsRealtimeDemoViewModel: ObservableObject {
     func sendNetworkError() {
         let message = "API timeout after 30 seconds"
         
-        TraceKit.error(
+        TraceLog.error(
             message,
             category: "Network",
-            ("endpoint", "/api/v1/users/profile"),
-            ("method", "GET"),
-            ("timeout", 30.0),
-            ("retryCount", 3)
+            metadata: [
+                "endpoint": .string("/api/v1/users/profile"),
+                "method": .string("GET"),
+                "timeout": .double(30.0),
+                "retryCount": .int(3),
+            ]
         )
         
         addEventToHistory(
@@ -61,13 +63,15 @@ final class AnalyticsRealtimeDemoViewModel: ObservableObject {
     func sendPaymentFailure() {
         let message = "Payment gateway connection failed"
         
-        TraceKit.error(
+        TraceLog.error(
             message,
             category: "Payment",
-            ("orderId", "ORD-2026-001234"),
-            ("amount", 59800),
-            ("paymentMethod", "card"),
-            ("errorCode", "GATEWAY_TIMEOUT")
+            metadata: [
+                "orderId": .string("ORD-2026-001234"),
+                "amount": .int(59800),
+                "paymentMethod": .string("card"),
+                "errorCode": .string("GATEWAY_TIMEOUT"),
+            ]
         )
         
         addEventToHistory(
@@ -82,12 +86,14 @@ final class AnalyticsRealtimeDemoViewModel: ObservableObject {
     func sendFatalCrash() {
         let message = "Database connection lost"
         
-        TraceKit.fatal(
+        TraceLog.fatal(
             message,
             category: "Database",
-            ("connectionPool", "main"),
-            ("activeConnections", 0),
-            ("lastHeartbeat", Date().timeIntervalSince1970 - 120)
+            metadata: [
+                "connectionPool": .string("main"),
+                "activeConnections": .int(0),
+                "lastHeartbeat": .double(Date().timeIntervalSince1970 - 120),
+            ]
         )
         
         addEventToHistory(
@@ -102,12 +108,14 @@ final class AnalyticsRealtimeDemoViewModel: ObservableObject {
     func sendLogoutError() {
         let message = "Token invalidation failed"
         
-        TraceKit.error(
+        TraceLog.error(
             message,
             category: "Auth",
-            ("tokenType", "refresh_token"),
-            ("reason", "server_unreachable"),
-            ("willRetry", true)
+            metadata: [
+                "tokenType": .string("refresh_token"),
+                "reason": .string("server_unreachable"),
+                "willRetry": .bool(true),
+            ]
         )
         
         addEventToHistory(
@@ -127,30 +135,28 @@ final class AnalyticsRealtimeDemoViewModel: ObservableObject {
         isApplyingContext = true
         defer { isApplyingContext = false }
         
-        // DefaultUserContextProvider 가져오기
-        let contextProvider = await DefaultUserContextProvider(environment: .debug)
-        
-        // User ID 설정
-        if !userId.isEmpty {
-            await contextProvider.setUserId(userId)
-            lastAppliedUserId = userId
-        }
-        
-        // User Plan 설정
+        // 사용자 컨텍스트는 전용 시멘틱 채널로 변경 시점에만 1회 동기화한다 (M-3).
+        // 로그마다 provider를 갈아끼우던 방식은 제거됐다.
+        var attributes: [String: TraceMetadataValue] = [:]
         if !userPlan.isEmpty {
-            await contextProvider.setAttribute(key: "plan", value: AnyCodable(userPlan))
+            attributes["plan"] = .string(userPlan)
             lastAppliedPlan = userPlan
         }
-        
-        // TraceKit에 provider 설정
-        await TraceKit.async.setContextProvider(contextProvider)
-        
+
+        let resolvedUserId = userId.isEmpty ? nil : userId
+        if let resolvedUserId {
+            lastAppliedUserId = resolvedUserId
+        }
+        await TraceKit.setUser(id: resolvedUserId, attributes: attributes)
+
         // 설정 확인용 로그
-        TraceKit.info(
+        TraceLog.info(
             "User Context updated",
             category: "Analytics",
-            ("userId", userId),
-            ("plan", userPlan)
+            metadata: [
+                "userId": .string(userId),
+                "plan": .string(userPlan),
+            ]
         )
     }
     

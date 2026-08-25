@@ -67,7 +67,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Cart",
             message: "상품을 장바구니에 추가했습니다"
         )
-        TraceKit.info("상품을 장바구니에 추가했습니다", category: "Cart")
+        TraceLog.info("상품을 장바구니에 추가했습니다", category: "Cart")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 2. 장바구니 확인
@@ -76,7 +76,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Cart",
             message: "장바구니 화면을 열었습니다"
         )
-        TraceKit.info("장바구니 화면을 열었습니다", category: "Cart")
+        TraceLog.info("장바구니 화면을 열었습니다", category: "Cart")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 3. 결제 시작
@@ -85,7 +85,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Cart",
             message: "결제 프로세스를 시작했습니다"
         )
-        TraceKit.info("결제 프로세스를 시작했습니다", category: "Cart")
+        TraceLog.info("결제 프로세스를 시작했습니다", category: "Cart")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 4. 카드 검증
@@ -94,7 +94,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Payment",
             message: "카드 정보를 검증하고 있습니다"
         )
-        TraceKit.warning("카드 정보를 검증하고 있습니다", category: "Payment")
+        TraceLog.warning("카드 정보를 검증하고 있습니다", category: "Payment")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         
         // 5. 결제 실패
@@ -103,12 +103,14 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Payment",
             message: "결제 실패: 카드 한도 초과"
         )
-        TraceKit.error(
+        TraceLog.error(
             "결제 실패: 카드 한도 초과",
             category: "Payment",
-            ("errorCode", "CARD_LIMIT_EXCEEDED"),
-            ("amount", 59800),
-            ("cardType", "credit")
+            metadata: [
+                "errorCode": .string("CARD_LIMIT_EXCEEDED"),
+                "amount": .int(59800),
+                "cardType": .string("credit"),
+            ]
         )
         
         // Crashlytics 데이터 즉시 전송 (디버그 모드)
@@ -133,7 +135,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "App",
             message: "앱이 시작되었습니다"
         )
-        TraceKit.info("앱이 시작되었습니다", category: "App")
+        TraceLog.info("앱이 시작되었습니다", category: "App")
         try? await Task.sleep(nanoseconds: 800_000_000)
         
         // 2. 로그인 화면 진입
@@ -142,7 +144,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Auth",
             message: "로그인 화면에 진입했습니다"
         )
-        TraceKit.info("로그인 화면에 진입했습니다", category: "Auth")
+        TraceLog.info("로그인 화면에 진입했습니다", category: "Auth")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 3. 이메일 입력
@@ -151,7 +153,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Auth",
             message: "이메일 입력: user@example.com"
         )
-        TraceKit.debug("이메일 입력: user@example.com", category: "Auth")
+        TraceLog.debug("이메일 입력: user@example.com", category: "Auth")
         try? await Task.sleep(nanoseconds: 800_000_000)
         
         // 4. 비밀번호 입력
@@ -160,7 +162,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Auth",
             message: "비밀번호 입력 완료"
         )
-        TraceKit.debug("비밀번호 입력 완료", category: "Auth")
+        TraceLog.debug("비밀번호 입력 완료", category: "Auth")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 5. 로그인 시도
@@ -169,7 +171,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Auth",
             message: "로그인 요청 전송 중"
         )
-        TraceKit.info("로그인 요청 전송 중", category: "Auth")
+        TraceLog.info("로그인 요청 전송 중", category: "Auth")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         
         // 6. 인증 실패
@@ -178,12 +180,14 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Auth",
             message: "로그인 실패: 잘못된 비밀번호"
         )
-        TraceKit.error(
+        TraceLog.error(
             "로그인 실패: 잘못된 비밀번호",
             category: "Auth",
-            ("errorCode", "INVALID_PASSWORD"),
-            ("attemptCount", 3),
-            ("email", "user@example.com")
+            metadata: [
+                "errorCode": .string("INVALID_PASSWORD"),
+                "attemptCount": .int(3),
+                "email": .string("user@example.com"),
+            ]
         )
         
         // Crashlytics 데이터 즉시 전송 (디버그 모드)
@@ -208,7 +212,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Database",
             message: "사용자 데이터 로딩 시작"
         )
-        TraceKit.info("사용자 데이터 로딩 시작", category: "Database")
+        TraceLog.info("사용자 데이터 로딩 시작", category: "Database")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 2. 캐시 확인
@@ -217,7 +221,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Database",
             message: "로컬 캐시 확인 중"
         )
-        TraceKit.debug("로컬 캐시 확인 중", category: "Database")
+        TraceLog.debug("로컬 캐시 확인 중", category: "Database")
         try? await Task.sleep(nanoseconds: 800_000_000)
         
         // 3. 네트워크 요청
@@ -226,7 +230,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Network",
             message: "서버에서 데이터 가져오는 중"
         )
-        TraceKit.info("서버에서 데이터 가져오는 중", category: "Network")
+        TraceLog.info("서버에서 데이터 가져오는 중", category: "Network")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         
         // 4. 파싱 시작
@@ -235,7 +239,7 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Database",
             message: "응답 데이터 파싱 중"
         )
-        TraceKit.debug("응답 데이터 파싱 중", category: "Database")
+        TraceLog.debug("응답 데이터 파싱 중", category: "Database")
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         
         // 5. Fatal 에러 발생
@@ -244,12 +248,14 @@ final class CrashlyticsRealtimeDemoViewModel: ObservableObject {
             category: "Database",
             message: "치명적 오류: 데이터 손상 감지"
         )
-        TraceKit.fatal(
+        TraceLog.fatal(
             "치명적 오류: 데이터 손상 감지",
             category: "Database",
-            ("errorCode", "DATA_CORRUPTION"),
-            ("recordCount", 0),
-            ("expectedCount", 150)
+            metadata: [
+                "errorCode": .string("DATA_CORRUPTION"),
+                "recordCount": .int(0),
+                "expectedCount": .int(150),
+            ]
         )
         
         // Crashlytics 데이터 즉시 전송 (디버그 모드)

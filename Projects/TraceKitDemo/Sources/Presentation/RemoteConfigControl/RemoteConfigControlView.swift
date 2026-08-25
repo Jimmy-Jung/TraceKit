@@ -199,6 +199,11 @@ struct RemoteConfigControlView: View {
                         icon: config.isSanitizerEnabled ? "checkmark.circle.fill" : "xmark.circle",
                         color: config.isSanitizerEnabled ? Theme.Colors.info : Theme.Colors.textTertiary
                     )
+
+                    // 개인정보 경계는 빌더에서 고정 — 원격 값은 표시 전용이다 (R-5)
+                    Text("⚠️ 표시 전용 — 마스킹은 원격으로 끌 수 없습니다. 이 키를 바꿔도 sanitizer는 유지됩니다.")
+                        .font(.caption2)
+                        .foregroundColor(Theme.Colors.textTertiary)
                 }
             } else {
                 ProgressView()
@@ -265,11 +270,13 @@ struct RemoteConfigControlView: View {
                     color: Theme.Colors.accent
                 ) {
                     // 로그만 출력
-                    TraceKit.info(
+                    TraceLog.info(
                         "단계적 배포 시나리오",
                         category: "RemoteConfig",
-                        ("scenario", "gradual_rollout"),
-                        ("action", "Firebase Console에서 조건부 배포 설정")
+                        metadata: [
+                            "scenario": .string("gradual_rollout"),
+                            "action": .string("Firebase Console에서 조건부 배포 설정"),
+                        ]
                     )
                 }
             }

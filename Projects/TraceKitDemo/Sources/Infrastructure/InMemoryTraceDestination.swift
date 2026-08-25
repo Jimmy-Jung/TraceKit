@@ -1,15 +1,16 @@
 // InMemoryTraceDestination.swift
 // TraceKitDemo
 //
-// Created by jimmy on 2025-12-15.
+// Created by JunyoungJung on 2026-08-25.
 
 import Foundation
 import TraceKit
 
-actor InMemoryTraceDestination: TraceDestination {
-    let identifier = "in-memory"
-    var minLevel: TraceLevel = .verbose
-    var isEnabled: Bool = true
+/// 데모 앱 로그 뷰어용 인메모리 목적지
+///
+/// 지원 채널: 로그. 레벨 필터는 `DestinationPolicy`가 담당한다.
+actor InMemoryTraceDestination: TraceLogDestination {
+    nonisolated let identifier = "in-memory"
 
     private let stream: TraceStream
 
@@ -18,17 +19,11 @@ actor InMemoryTraceDestination: TraceDestination {
     }
 
     func log(_ message: TraceMessage) async {
-        guard shouldLog(message) else { return }
         await MainActor.run {
             stream.append(message)
         }
     }
 
-    func flush(_ messages: [TraceMessage]) async {
-        let filtered = messages.filter { shouldLog($0) }
-        guard !filtered.isEmpty else { return }
-        await MainActor.run {
-            stream.append(contentsOf: filtered)
-        }
-    }
+    /// 메모리 저장이라 별도 flush가 없다.
+    func flush() async {}
 }

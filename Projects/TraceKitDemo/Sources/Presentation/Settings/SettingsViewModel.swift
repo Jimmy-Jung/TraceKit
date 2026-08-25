@@ -51,12 +51,11 @@ final class SettingsViewModel: ObservableObject {
     // MARK: - Settings Actions
 
     func applySettings() {
-        let configuration = TraceKitConfiguration(
-            minLevel: minLevel,
-            isSanitizingEnabled: isSanitizingEnabled,
-            sampleRate: sampleRate,
-            bufferSize: bufferSize,
-            flushInterval: flushInterval
+        // 운영 값은 런타임 설정 하나로 일원화된다 (M-1).
+        // 마스킹(sanitizer)은 여기 없다 — 개인정보 경계는 빌더 고정·불변이다 (R-5).
+        let configuration = TraceRuntimeConfiguration(
+            minimumLevel: minLevel,
+            defaultPolicy: DestinationPolicy(sampleRate: sampleRate)
         )
 
         // Capture values before async context for concurrency safety
@@ -64,8 +63,8 @@ final class SettingsViewModel: ObservableObject {
         let rate = sampleRate
         
         Task {
-            await TraceKit.async.configure(configuration)
-            await TraceKit.async.info(
+            await TraceKit.configure(configuration)
+            await TraceKit.info(
                 "설정이 변경되었습니다: minLevel=\(levelName), sampleRate=\(rate)",
                 category: "Settings"
             )
@@ -127,14 +126,14 @@ final class SettingsViewModel: ObservableObject {
                 remoteSamplingRate = String(format: "%.2f", await manager.samplingRate)
                 remoteConfigLastFetch = formatDate(Date())
                 
-                await TraceKit.async.info(
+                await TraceKit.info(
                     "Remote Config 갱신 완료",
                     category: "Settings"
                 )
             } else {
                 remoteConfigStatus = "가져오기 실패"
                 
-                await TraceKit.async.warning(
+                await TraceKit.warning(
                     "Remote Config 갱신 실패",
                     category: "Settings"
                 )
@@ -222,9 +221,9 @@ final class SettingsViewModel: ObservableObject {
             try FileManager.default.removeItem(at: file.url)
             loadLogFiles()
 
-            TraceKit.info("로그 파일 삭제됨: \(file.name)", category: "Settings")
+            TraceLog.info("로그 파일 삭제됨: \(file.name)", category: "Settings")
         } catch {
-            TraceKit.error("로그 파일 삭제 실패: \(error.localizedDescription)", category: "Settings")
+            TraceLog.error("로그 파일 삭제 실패: \(error.localizedDescription)", category: "Settings")
         }
     }
 
@@ -239,9 +238,9 @@ final class SettingsViewModel: ObservableObject {
             }
             loadLogFiles()
 
-            TraceKit.info("모든 로그 파일이 삭제되었습니다", category: "Settings")
+            TraceLog.info("모든 로그 파일이 삭제되었습니다", category: "Settings")
         } catch {
-            TraceKit.error("로그 파일 삭제 실패: \(error.localizedDescription)", category: "Settings")
+            TraceLog.error("로그 파일 삭제 실패: \(error.localizedDescription)", category: "Settings")
         }
     }
 

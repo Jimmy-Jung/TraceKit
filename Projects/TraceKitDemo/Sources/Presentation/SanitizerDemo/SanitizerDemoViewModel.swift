@@ -76,7 +76,7 @@ final class SanitizerDemoViewModel: ObservableObject {
     }
 
     func logOriginal(_ data: SampleData) {
-        TraceKit.info(
+        TraceLog.info(
             "[원본] \(data.original)",
             category: "Sanitizer"
         )
@@ -84,7 +84,7 @@ final class SanitizerDemoViewModel: ObservableObject {
 
     func logSanitized(_ data: SampleData) {
         let sanitized = sanitize(data.original)
-        TraceKit.info(
+        TraceLog.info(
             "[마스킹] \(sanitized)",
             category: "Sanitizer"
         )

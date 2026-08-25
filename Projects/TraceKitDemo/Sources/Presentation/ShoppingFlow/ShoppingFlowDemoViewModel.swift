@@ -71,7 +71,7 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
         resetStatus()
 
         // TraceKit Performance Span 시작
-        let checkoutSpanId = await TraceKit.async.startSpan(name: "shopping_checkout_flow")
+        let checkoutSpan = await TraceKit.startSpan(name: "shopping_checkout_flow", category: "Payment")
         let startTime = Date()
 
         // 1. 상품 탐색
@@ -99,21 +99,22 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
 
         // 5. 결제 성공
         currentStep = .completed
-        TraceKit.info(
+        TraceLog.info(
             "결제가 성공적으로 완료되었습니다",
             category: "Payment",
-            ("orderId", "ORD-2026-\(Int.random(in: 10000...99999))"),
-            ("amount", 59800),
-            ("paymentMethod", "card")
+            metadata: [
+                "orderId": .string("ORD-2026-\(Int.random(in: 10000...99999))"),
+                "amount": .int(59800),
+                "paymentMethod": .string("card"),
+            ]
         )
         firebaseStatus.lastEvent = "결제 완료"
         firebaseStatus.crashlyticsBreadcrumbCount += 1
 
-        // Performance Trace 종료 (자동으로 Firebase Performance에 전송됨)
-        if (await TraceKit.async.tracer.endSpan(id: checkoutSpanId)) != nil {
-            firebaseStatus.performanceTraceCompleted = true
-            firebaseStatus.traceDuration = Date().timeIntervalSince(startTime)
-        }
+        // Performance Trace 종료 — 어댑터가 native handle을 정확히 한 번 닫는다
+        await TraceKit.endSpan(checkoutSpan, status: .success)
+        firebaseStatus.performanceTraceCompleted = true
+        firebaseStatus.traceDuration = Date().timeIntervalSince(startTime)
 
         isRunning = false
     }
@@ -127,7 +128,7 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
         resetStatus()
 
         // TraceKit Performance Span 시작
-        let checkoutSpanId = await TraceKit.async.startSpan(name: "shopping_checkout_flow_failed")
+        let checkoutSpan = await TraceKit.startSpan(name: "shopping_checkout_flow_failed", category: "Payment")
         let startTime = Date()
 
         // 1. 상품 탐색
@@ -149,7 +150,7 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
 
         // 4. 결제 진행
         currentStep = .checkout
-        TraceKit.warning(
+        TraceLog.warning(
             "카드 정보를 검증하고 있습니다",
             category: "Payment"
         )
@@ -158,23 +159,24 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
 
         // 5. 결제 실패 (에러 발생)
         currentStep = .failed
-        TraceKit.error(
+        TraceLog.error(
             "결제 실패: 카드 한도 초과",
             category: "Payment",
-            ("errorCode", "CARD_LIMIT_EXCEEDED"),
-            ("amount", 59800),
-            ("cardType", "credit"),
-            ("retryable", true)
+            metadata: [
+                "errorCode": .string("CARD_LIMIT_EXCEEDED"),
+                "amount": .int(59800),
+                "cardType": .string("credit"),
+                "retryable": .bool(true),
+            ]
         )
         firebaseStatus.analyticsEventCount += 1
         firebaseStatus.lastEvent = "trace_error (결제 실패)"
         firebaseStatus.crashlyticsBreadcrumbCount += 1
 
-        // Performance Trace 종료 (자동으로 Firebase Performance에 전송됨)
-        if await TraceKit.async.tracer.endSpan(id: checkoutSpanId) != nil {
-            firebaseStatus.performanceTraceCompleted = true
-            firebaseStatus.traceDuration = Date().timeIntervalSince(startTime)
-        }
+        // 실패 경로도 종료 상태를 명시해 duration이 왜곡되지 않게 한다
+        await TraceKit.endSpan(checkoutSpan, status: .failure)
+        firebaseStatus.performanceTraceCompleted = true
+        firebaseStatus.traceDuration = Date().timeIntervalSince(startTime)
 
         isRunning = false
     }
@@ -193,7 +195,7 @@ final class ShoppingFlowDemoViewModel: ObservableObject {
 
     /// 단계별 로그
     private func logStep(_ message: String, category: String) async {
-        TraceKit.info(message, category: category)
+        TraceLog.info(message, category: category)
         firebaseStatus.crashlyticsBreadcrumbCount += 1
     }
 

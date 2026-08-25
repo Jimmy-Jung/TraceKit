@@ -1,180 +1,85 @@
 // FirebaseRemoteConfigManager.swift
 // TraceKitDemo
 //
-// Created by jimmy on 2026-01-22.
+// Created by JunyoungJung on 2026-08-25.
 
 import FirebaseRemoteConfig
 import Foundation
 import TraceKit
 
-/// Firebase Remote Config를 사용한 TraceKit 동적 설정 관리
+/// 데모 UI용 Remote Config 조회·갱신 파사드
 ///
-/// 앱 업데이트 없이 TraceKit의 동작을 원격으로 제어합니다.
-/// A/B 테스트, 긴급 디버깅 모드 활성화, 프로덕션 환경 모니터링 강화 등에 활용됩니다.
+/// **설정을 TraceKit에 적용하는 책임은 이 타입에 없다.**
+/// 적용은 빌더에 등록된 ``FirebaseRemoteConfigProvider`` 스트림이 담당한다(§4.6).
+/// 이 타입은 화면에 현재 값을 보여주고 수동 갱신을 트리거하는 얇은 래퍼다.
 ///
 /// ## Remote Config 키
-/// - `tracekit_min_level`: 최소 로그 레벨 (verbose, debug, info, warning, error, fatal)
+/// - `tracekit_min_level`: 최소 로그 레벨
 /// - `tracekit_sampling_rate`: 샘플링 비율 (0.0 ~ 1.0)
-/// - `tracekit_enable_crashlytics`: Crashlytics 연동 활성화
-/// - `tracekit_enable_analytics`: Analytics 연동 활성화
-/// - `tracekit_enable_performance`: Performance 연동 활성화
-/// - `tracekit_enable_sanitizer`: 민감정보 마스킹 활성화
+/// - `tracekit_rate_limit_per_minute`: 분당 전달 상한 (0이면 미적용)
+/// - `tracekit_enable_crashlytics` / `_analytics` / `_performance`: 벤더 슬롯 on/off
+/// - `tracekit_enable_sanitizer`: **표시 전용**. 원격으로 마스킹을 끌 수 없다(R-5).
 actor FirebaseRemoteConfigManager {
     private let remoteConfig: RemoteConfig
-    private let fetchInterval: TimeInterval = 3600
-    private var configUpdateListenerRegistration: ConfigUpdateListenerRegistration?
+    private let provider: FirebaseRemoteConfigProvider
 
-    init() {
-        remoteConfig = RemoteConfig.remoteConfig()
+    init(remoteConfig: RemoteConfig = .remoteConfig(), fetchInterval: TimeInterval = 3600) {
+        FirebaseRemoteConfigProvider.registerDefaults(on: remoteConfig)
 
         let settings = RemoteConfigSettings()
         settings.minimumFetchInterval = fetchInterval
         remoteConfig.configSettings = settings
 
-        let defaults: [String: NSObject] = [
-            "tracekit_min_level": "debug" as NSObject,
-            "tracekit_sampling_rate": 1.0 as NSObject,
-            "tracekit_enable_crashlytics": true as NSObject,
-            "tracekit_enable_analytics": true as NSObject,
-            "tracekit_enable_performance": true as NSObject,
-            "tracekit_enable_sanitizer": true as NSObject,
-        ]
-
-        remoteConfig.setDefaults(defaults)
+        self.remoteConfig = remoteConfig
+        provider = FirebaseRemoteConfigProvider(remoteConfig: remoteConfig)
     }
 
-    deinit {
-        configUpdateListenerRegistration?.remove()
-    }
+    /// 빌더에 넘길 제어 평면 provider
+    nonisolated var configProvider: FirebaseRemoteConfigProvider { provider }
 
+    // MARK: - 갱신
+
+    /// 캐시 정책을 따르는 일반 갱신
     @discardableResult
     func fetchAndActivate() async -> Bool {
-        do {
-            let status = try await remoteConfig.fetchAndActivate()
-            let success = status == .successFetchedFromRemote || status == .successUsingPreFetchedData
-
-            if success {
-                if status == .successFetchedFromRemote {
-                    print("✅ [Remote Config] 설정 가져오기 성공 (서버에서 최신)")
-                } else {
-                    print("✅ [Remote Config] 설정 가져오기 성공 (캐시 사용)")
-                }
-            } else {
-                print("⚠️ [Remote Config] 변경사항 없음")
-            }
-
-            return success
-        } catch {
-            print("❌ [Remote Config] 설정 가져오기 실패: \(error)")
-            return false
-        }
+        let success = await provider.fetchAndActivate()
+        await postUpdateNotification()
+        return success
     }
 
+    /// 캐시를 무시한 즉시 갱신 (설정 화면의 "지금 새로고침")
     @discardableResult
     func fetchAndActivateImmediately() async -> Bool {
-        do {
-            try await remoteConfig.fetch(withExpirationDuration: 0)
-            try await remoteConfig.activate()
-
-            print("✅ [Remote Config] 즉시 가져오기 성공 (캐시 무시)")
-            return true
-        } catch {
-            print("❌ [Remote Config] 즉시 가져오기 실패: \(error)")
-            return false
-        }
+        let success = await provider.fetchAndActivate(ignoringCache: true)
+        await postUpdateNotification()
+        return success
     }
 
-    func startRealtimeUpdates(onChange: (@Sendable () async -> Void)? = nil) {
-        configUpdateListenerRegistration = remoteConfig.addOnConfigUpdateListener { [weak self] configUpdate, error in
-            guard let self = self else { return }
-
-            if let error = error {
-                print("❌ [Remote Config] 실시간 업데이트 오류: \(error)")
-                return
-            }
-
-            guard let configUpdate = configUpdate else {
-                print("⚠️ [Remote Config] 업데이트 정보 없음")
-                return
-            }
-
-            print("🔔 [Remote Config] 설정 변경 감지 - 업데이트된 키: \(configUpdate.updatedKeys)")
-
-            Task {
-                do {
-                    try await self.remoteConfig.activate()
-                    print("✅ [Remote Config] 변경된 설정 활성화 완료")
-
-                    await self.applyToTraceKit()
-
-                    await MainActor.run {
-                        NotificationCenter.default.post(
-                            name: .remoteConfigDidUpdate,
-                            object: nil,
-                            userInfo: ["updatedKeys": configUpdate.updatedKeys]
-                        )
-                    }
-
-                    await onChange?()
-                } catch {
-                    print("❌ [Remote Config] 활성화 실패: \(error)")
-                }
-            }
-        }
-
-        print("👂 [Remote Config] 실시간 업데이트 리스너 시작")
-    }
-
-    func stopRealtimeUpdates() {
-        configUpdateListenerRegistration?.remove()
-        configUpdateListenerRegistration = nil
-        print("🛑 [Remote Config] 실시간 업데이트 리스너 중지")
-    }
-
+    /// 현재 원격 값을 TraceKit에 반영하도록 provider에 재방출을 요청한다.
+    ///
+    /// 실제 적용은 provider 스트림 → `TraceKit.configure(_:)` 경로에서 일어나며,
+    /// 코어가 값을 검증한 뒤에만 반영한다. 잘못된 값은 마지막 정상 설정을 유지한다(DoD 10).
     func applyToTraceKit() async {
-        let config = buildTraceKitConfiguration()
-        await FirebaseIntegrationRuntime.shared.setPerformanceEnabled(isPerformanceEnabled)
-        await TraceKit.async.configure(config)
-
-        print("✅ [Remote Config] TraceKit 설정 적용 완료")
-        printCurrentConfiguration()
+        await fetchAndActivate()
     }
 
-    private func buildTraceKitConfiguration() -> TraceKitConfiguration {
-        let minLevel = minimumTraceLevel
-        let samplingRate = self.samplingRate
-        let sanitizerEnabled = isSanitizerEnabled
-        var disabledDestinations: Set<String> = []
-
-        if !isCrashlyticsEnabled {
-            disabledDestinations.insert("firebase.crashlytics")
-        }
-
-        if !isAnalyticsEnabled {
-            disabledDestinations.insert("firebase.analytics")
-        }
-
-        if !isPerformanceEnabled {
-            disabledDestinations.insert("firebase.performance")
-        }
-
-        return TraceKitConfiguration(
-            minLevel: minLevel,
-            disabledDestinations: disabledDestinations,
-            isSanitizingEnabled: sanitizerEnabled,
-            sampleRate: samplingRate,
-            bufferSize: 1000
-        )
+    /// provider 스트림을 종료한다.
+    func stopRealtimeUpdates() async {
+        await provider.finish()
     }
+
+    // MARK: - 조회 (표시 전용)
 
     var minimumTraceLevel: TraceLevel {
-        let levelString = remoteConfig["tracekit_min_level"].stringValue
-        return parseTraceLevel(levelString)
+        TraceLevel.from(remoteConfig["tracekit_min_level"].stringValue) ?? .info
     }
 
     var samplingRate: Double {
-        let rate = remoteConfig["tracekit_sampling_rate"].numberValue.doubleValue
-        return max(0.0, min(1.0, rate))
+        remoteConfig["tracekit_sampling_rate"].numberValue.doubleValue
+    }
+
+    var rateLimitPerMinute: Int {
+        remoteConfig["tracekit_rate_limit_per_minute"].numberValue.intValue
     }
 
     var isCrashlyticsEnabled: Bool {
@@ -189,34 +94,17 @@ actor FirebaseRemoteConfigManager {
         remoteConfig["tracekit_enable_performance"].boolValue
     }
 
+    /// - Warning: 표시 전용. 이 값이 false여도 마스킹은 꺼지지 않는다.
+    ///   개인정보 경계는 빌더에서 고정되고 프로세스 수명 동안 불변이다(R-5).
     var isSanitizerEnabled: Bool {
         remoteConfig["tracekit_enable_sanitizer"].boolValue
     }
 
-    private func parseTraceLevel(_ string: String) -> TraceLevel {
-        switch string.lowercased() {
-        case "verbose": return .verbose
-        case "debug": return .debug
-        case "info": return .info
-        case "warning", "warn": return .warning
-        case "error": return .error
-        case "fatal": return .fatal
-        default: return .info
-        }
-    }
+    // MARK: - Private
 
-    private func printCurrentConfiguration() {
-        print(
-            """
-            📊 [Remote Config] 현재 설정:
-              - minLevel: \(minimumTraceLevel.name)
-              - samplingRate: \(samplingRate)
-              - Crashlytics: \(isCrashlyticsEnabled ? "ON" : "OFF")
-              - Analytics: \(isAnalyticsEnabled ? "ON" : "OFF")
-              - Performance: \(isPerformanceEnabled ? "ON" : "OFF")
-              - Sanitizer: \(isSanitizerEnabled ? "ON" : "OFF")
-            """
-        )
+    @MainActor
+    private func postUpdateNotification() {
+        NotificationCenter.default.post(name: .remoteConfigDidUpdate, object: nil)
     }
 }
 

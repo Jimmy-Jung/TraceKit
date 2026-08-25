@@ -45,7 +45,7 @@ final class CrashDemoViewModel: ObservableObject {
             recoveredLogs = logs
             hasPreviousCrash = true
             statusMessage = "✅ 이전 크래시 감지: \(logs.count)개 로그 복구됨"
-            await TraceKit.async.warning("이전 크래시 복구: \(logs.count)개 로그", category: "Crash")
+            await TraceKit.warning("이전 크래시 복구: \(logs.count)개 로그", category: "Crash")
         } else {
             hasPreviousCrash = false
             statusMessage = "ℹ️ 이전 크래시 없음"
@@ -85,7 +85,7 @@ final class CrashDemoViewModel: ObservableObject {
                 await self.preserver.record(logMessage)
                 self.recordedLogsCount = await self.preserver.count
 
-                await TraceKit.async.log(level: level, message, category: "CrashDemo")
+                await TraceKit.log(level: level, message, category: "CrashDemo")
             }
         }
     }
@@ -103,10 +103,10 @@ final class CrashDemoViewModel: ObservableObject {
         do {
             try await preserver.persist()
             statusMessage = "✅ \(recordedLogsCount)개 로그 파일로 저장 완료"
-            await TraceKit.async.info("로그 파일 저장 완료", category: "Crash")
+            await TraceKit.info("로그 파일 저장 완료", category: "Crash")
         } catch {
             statusMessage = "⚠️ 저장 실패: \(error.localizedDescription)"
-            await TraceKit.async.error("로그 저장 실패: \(error)", category: "Crash")
+            await TraceKit.error("로그 저장 실패: \(error)", category: "Crash")
         }
     }
 
@@ -131,7 +131,7 @@ final class CrashDemoViewModel: ObservableObject {
 
         statusMessage = "💥 크래시 시뮬레이션 완료 (mmap 마커만)"
 
-        await TraceKit.async.fatal("크래시 시뮬레이션 실행", category: "Crash")
+        await TraceKit.fatal("크래시 시뮬레이션 실행", category: "Crash")
 
         // 상태 업데이트
         try? await Task.sleep(nanoseconds: 100_000_000)
@@ -157,7 +157,7 @@ final class CrashDemoViewModel: ObservableObject {
         // 크래시 마커 기록
         preserver.persistSync()
 
-        await TraceKit.async.fatal("실제 크래시 발생!", category: "Crash")
+        await TraceKit.fatal("실제 크래시 발생!", category: "Crash")
 
         // 약간의 지연 (로그 저장 시간 확보)
         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -181,7 +181,7 @@ final class CrashDemoViewModel: ObservableObject {
         try? await preserver.persist()
         preserver.persistSync()
 
-        await TraceKit.async.fatal("NSException 크래시 발생!", category: "Crash")
+        await TraceKit.fatal("NSException 크래시 발생!", category: "Crash")
         try? await Task.sleep(nanoseconds: 200_000_000)
 
         // NSException 발생
@@ -207,7 +207,7 @@ final class CrashDemoViewModel: ObservableObject {
         try? await preserver.persist()
         preserver.persistSync()
 
-        await TraceKit.async.fatal("Force Unwrap 크래시 발생!", category: "Crash")
+        await TraceKit.fatal("Force Unwrap 크래시 발생!", category: "Crash")
         try? await Task.sleep(nanoseconds: 200_000_000)
 
         // 강제 언래핑 크래시
@@ -230,7 +230,7 @@ final class CrashDemoViewModel: ObservableObject {
         try? await preserver.persist()
         preserver.persistSync()
 
-        await TraceKit.async.fatal("Array Index 크래시 발생!", category: "Crash")
+        await TraceKit.fatal("Array Index 크래시 발생!", category: "Crash")
         try? await Task.sleep(nanoseconds: 200_000_000)
 
         // 배열 인덱스 오버플로우
@@ -248,7 +248,7 @@ final class CrashDemoViewModel: ObservableObject {
             TraceKitSetup.clearRecoveredCrashLogs()
             statusMessage = "🗑️ 로그 클리어 완료"
 
-            await TraceKit.async.info("로그 클리어됨", category: "Crash")
+            await TraceKit.info("로그 클리어됨", category: "Crash")
         } catch {
             statusMessage = "⚠️ 클리어 실패: \(error.localizedDescription)"
         }
