@@ -139,6 +139,202 @@ struct TraceKitIntegrationTests {
         #expect(contexts[1] == nil)
     }
 
+    @Test("비활성 목적지를 다시 켜면 그동안 변경된 사용자 컨텍스트를 먼저 동기화한다")
+    func reenabledDestinationReceivesLatestUserContextBeforeAnalytics() async {
+        let destination = SpyMultiChannelDestination(identifier: "mixpanel.analytics")
+        let kit = await TraceKitBuilder()
+            .addAnalyticsDestination(destination)
+            .addUserContextDestination(destination)
+            .build()
+
+        await kit.setUser(id: "user-A")
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+        await kit.setUser(id: "user-B")
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier]))
+        await kit.track("checkout_completed")
+        await kit.flush()
+
+        #expect(await destination.received == [
+            .userContext("user-A"),
+            .userContext("user-B"),
+            .event("checkout_completed"),
+        ])
+    }
+
+    @Test("비활성 중 로그아웃했다면 재활성화 시 nil 컨텍스트를 먼저 동기화한다")
+    func reenabledDestinationReceivesLogoutContext() async {
+        let destination = SpyUserContextDestination(identifier: "mixpanel.analytics")
+        let kit = await TraceKitBuilder()
+            .addUserContextDestination(destination)
+            .build()
+
+        await kit.setUser(id: "user-A")
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+        await kit.setUser(id: nil)
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier]))
+        await kit.flush()
+
+        let contexts = await destination.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[0]?.userId == "user-A")
+        #expect(contexts[1] == nil)
+    }
+
+    @Test("provider가 있는 로그아웃도 재활성화 시 nil 컨텍스트로 동기화한다")
+    func reenabledDestinationReceivesProviderLogoutContext() async {
+        struct StubProvider: UserContextProvider {
+            func currentContext() async -> UserContext {
+                .minimal(userId: "provider-user", sessionId: "session-1")
+            }
+        }
+
+        let destination = SpyUserContextDestination(identifier: "mixpanel.analytics")
+        let kit = await TraceKitBuilder()
+            .addUserContextDestination(destination)
+            .withContextProvider(StubProvider())
+            .withPrivacyPolicy(.disabled)
+            .build()
+
+        await kit.setUser(id: "user-A")
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+        await kit.setUser(id: nil)
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier]))
+        await kit.flush()
+
+        let contexts = await destination.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[0]?.userId == "user-A")
+        #expect(contexts[1] == nil)
+    }
+
+    @Test("provider 조회 중 변경된 최신 사용자 컨텍스트를 오래된 응답으로 덮어쓰지 않는다")
+    func providerResponseDoesNotOverwriteNewerUserContext() async {
+        let provider = SuspendedUserContextProvider()
+        let destination = SpyMultiChannelDestination(identifier: "mixpanel.analytics")
+        let kit = await TraceKitBuilder()
+            .addAnalyticsDestination(destination)
+            .addUserContextDestination(destination)
+            .withContextProvider(provider)
+            .withPrivacyPolicy(.disabled)
+            .build()
+
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+        async let configured = kit.configure(
+            TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier])
+        )
+
+        await provider.waitUntilFirstRequestStarts()
+        await kit.setUser(id: "user-B")
+        await provider.resumeFirstRequest(with: .minimal(userId: "stale-user"))
+        #expect(await configured)
+
+        await kit.track("checkout_completed")
+        await kit.flush()
+
+        #expect(await destination.received == [
+            .userContext("user-B"),
+            .event("checkout_completed"),
+        ])
+    }
+
+    @Test("먼저 시작한 로그인은 나중 로그아웃을 덮어쓰지 않는다")
+    func suspendedLoginDoesNotOverwriteNewerLogout() async {
+        let provider = SuspendedUserContextProvider()
+        let destination = SpyUserContextDestination()
+        let kit = await TraceKitBuilder()
+            .addUserContextDestination(destination)
+            .withContextProvider(provider)
+            .withPrivacyPolicy(.disabled)
+            .build()
+
+        async let staleLogin: Void = kit.setUser(id: "user-A")
+        await provider.waitUntilFirstRequestStarts()
+        await kit.setUser(id: nil)
+        await provider.resumeFirstRequest(with: .minimal(userId: "provider-user"))
+        await staleLogin
+        await kit.flush()
+
+        let contexts = await destination.contexts
+        #expect(contexts.count == 1)
+        #expect(contexts[0] == nil)
+        #expect(await kit.currentUserContext?.userId == nil)
+    }
+
+    @Test("먼저 시작한 계정 변경은 나중 계정 변경을 덮어쓰지 않는다")
+    func suspendedAccountSwitchDoesNotOverwriteNewerAccount() async {
+        let provider = SuspendedUserContextProvider()
+        let destination = SpyUserContextDestination()
+        let kit = await TraceKitBuilder()
+            .addUserContextDestination(destination)
+            .withContextProvider(provider)
+            .withPrivacyPolicy(.disabled)
+            .build()
+
+        async let staleSwitch: Void = kit.setUser(id: "user-A")
+        await provider.waitUntilFirstRequestStarts()
+        await kit.setUser(id: "user-B")
+        await provider.resumeFirstRequest(with: .minimal(userId: "provider-user"))
+        await staleSwitch
+        await kit.flush()
+
+        let contexts = await destination.contexts
+        #expect(contexts.count == 1)
+        #expect(contexts[0]?.userId == "user-B")
+        #expect(await kit.currentUserContext?.userId == "user-B")
+    }
+
+    @Test("익명 사용자 속성은 destination 재활성화 후에도 컨텍스트로 복구한다")
+    func reenabledDestinationPreservesAnonymousAttributes() async {
+        let destination = SpyUserContextDestination(identifier: "mixpanel.analytics")
+        let kit = await TraceKitBuilder()
+            .addUserContextDestination(destination)
+            .withPrivacyPolicy(.disabled)
+            .build()
+
+        await kit.setUser(id: nil, attributes: ["plan": .string("guest")])
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+        await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier]))
+        await kit.flush()
+
+        let contexts = await destination.contexts
+        #expect(contexts.count == 2)
+        #expect(contexts[0]?.userId == nil)
+        #expect(contexts[1]?.userId == nil)
+        #expect(contexts[1]?.customAttributes["plan"] == .string("guest"))
+    }
+
+    @Test("재활성화와 동시 이벤트에서도 새 사용자 동기화가 이벤트보다 앞선다")
+    func concurrentReenableNeverDeliversAnalyticsBeforeUserContext() async {
+        for iteration in 0 ..< 25 {
+            let destination = SpyMultiChannelDestination(identifier: "mixpanel.analytics")
+            let kit = await TraceKitBuilder()
+                .addAnalyticsDestination(destination)
+                .addUserContextDestination(destination)
+                .build()
+
+            await kit.setUser(id: "user-A")
+            await kit.configure(TraceRuntimeConfiguration(enabledDestinationIDs: []))
+            await kit.setUser(id: "user-B")
+
+            async let configured = kit.configure(
+                TraceRuntimeConfiguration(enabledDestinationIDs: [destination.identifier])
+            )
+            async let tracked: Void = kit.track("checkout_\(iteration)")
+            _ = await (configured, tracked)
+            await kit.flush()
+
+            let received = await destination.received
+            guard let eventIndex = received.firstIndex(of: .event("checkout_\(iteration)")) else {
+                continue
+            }
+            let userIndex = received.firstIndex(of: .userContext("user-B"))
+            #expect(userIndex != nil)
+            if let userIndex {
+                #expect(userIndex < eventIndex)
+            }
+        }
+    }
+
     @Test("destination별 순서: user context → screen breadcrumb → error (원칙 9, DoD 7)")
     func preservesCausalOrderPerDestination() async {
         let multiSpy = SpyMultiChannelDestination(delayNanoseconds: 1_000_000)
@@ -309,5 +505,38 @@ struct TraceKitIntegrationTests {
         let diagnostic = try #require(await diagnosticSpy.diagnostics.first)
         #expect(diagnostic.kind == .crash)
         #expect(diagnostic.metadata["signal"] == .string("SIGSEGV"))
+    }
+}
+
+private actor SuspendedUserContextProvider: UserContextProvider {
+    private var requestCount = 0
+    private var firstRequestStarted = false
+    private var firstRequestStartedWaiter: CheckedContinuation<Void, Never>?
+    private var firstRequestWaiter: CheckedContinuation<UserContext, Never>?
+
+    func currentContext() async -> UserContext {
+        requestCount += 1
+        guard requestCount == 1 else {
+            return .minimal(userId: "provider-user")
+        }
+
+        firstRequestStarted = true
+        firstRequestStartedWaiter?.resume()
+        firstRequestStartedWaiter = nil
+        return await withCheckedContinuation { continuation in
+            firstRequestWaiter = continuation
+        }
+    }
+
+    func waitUntilFirstRequestStarts() async {
+        guard !firstRequestStarted else { return }
+        await withCheckedContinuation { continuation in
+            firstRequestStartedWaiter = continuation
+        }
+    }
+
+    func resumeFirstRequest(with context: UserContext) {
+        firstRequestWaiter?.resume(returning: context)
+        firstRequestWaiter = nil
     }
 }

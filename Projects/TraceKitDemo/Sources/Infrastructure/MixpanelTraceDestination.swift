@@ -172,6 +172,10 @@ actor MixpanelTraceDestination:
     }
 
     private func isUsableUserID(_ userID: String) -> Bool {
-        !userID.isEmpty && !(userID.hasPrefix("[") && userID.hasSuffix("_REDACTED]"))
+        guard !userID.isEmpty else { return false }
+        return userID.range(
+            of: #"\[[A-Z0-9_]+_REDACTED\]"#,
+            options: .regularExpression
+        ) == nil
     }
 }

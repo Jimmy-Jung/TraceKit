@@ -148,6 +148,10 @@ TraceKit 수동 계측과의 이중 집계 방지 (§2-5).
    파일이 없거나 예시 Token이면 슬롯은 비활성화된다. `MixpanelConfig.plist`는 gitignore 대상이다.
 
 SDK의 자동 이벤트는 끄고 `TraceKit.track`/`trackScreen`을 단일 수집원으로 사용한다.
+IP 기반 City·Region·Country 추론도 초기화 직후 비활성화한다. 다만 6.3.0은 생성자 옵션을
+제공하지 않아 이전 실행의 pending queue가 생성 시점에 먼저 flush되는 경우까지 `ip=0`을
+보장하지는 않는다. 엄격한 no-IP 정책은 `ip=0`을 강제하는 proxy 또는 생성자 옵션을 지원하는
+SDK를 사용해야 한다.
 People 프로퍼티는 데모가 실제 사용하는 `plan`만 허용한다. 배포 전 Xcode aggregate privacy report와
 App Store Connect Privacy Nutrition Label에 User ID·Device ID·Product Interaction 수집을 반영한다.
 

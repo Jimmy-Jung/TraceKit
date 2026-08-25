@@ -171,6 +171,16 @@ struct MixpanelTraceDestinationTests {
         #expect(await client.actions.isEmpty)
     }
 
+    @Test("문자열 일부가 마스킹된 식별자도 People 프로필에 사용하지 않는다")
+    func rejectsUserIdentifierContainingRedactionMarker() async {
+        let client = MixpanelClientSpy()
+        let destination = MixpanelTraceDestination(client: client)
+
+        await destination.setUserContext(.minimal(userId: "email:[EMAIL_REDACTED]"))
+
+        #expect(await client.actions.isEmpty)
+    }
+
     @Test("People 프로퍼티는 명시적 허용 목록만 전달한다")
     func filtersUserPropertiesWithAllowlist() async {
         let client = MixpanelClientSpy()

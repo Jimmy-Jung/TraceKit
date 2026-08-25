@@ -72,6 +72,10 @@ public final class TraceKit {
 
     private var userContext: UserContext?
 
+    private var userContextMutationGeneration: UInt64 = 0
+
+    private var hasExplicitlyLoggedOut = false
+
     private var configurationTask: Task<Void, Never>?
 
     /// 이 인스턴스가 공유 인스턴스인지 — 필터 스냅샷 갱신 여부를 가른다.
@@ -334,17 +338,23 @@ public final class TraceKit {
         id: String?,
         attributes: [String: TraceMetadataValue] = [:]
     ) async {
+        userContextMutationGeneration &+= 1
+        let mutationGeneration = userContextMutationGeneration
+
         if id == nil, attributes.isEmpty {
             // 로그아웃 — provider가 자체 userId 상태를 들고 있어도 로컬 컨텍스트에서는 지운다.
             // userId 진실 공급원이 이원화되는 것을 막는다.
             var context = await contextProvider?.currentContext()
+            guard mutationGeneration == userContextMutationGeneration else { return }
             context?.userId = nil
             userContext = context
+            hasExplicitlyLoggedOut = true
             await dispatch(.userContext(nil))
             return
         }
 
         var context = await resolveUserContext() ?? .minimal()
+        guard mutationGeneration == userContextMutationGeneration else { return }
         if let id {
             if context.userId != id {
                 context.customAttributes = [:]
@@ -353,6 +363,7 @@ public final class TraceKit {
         }
         context.customAttributes.merge(attributes) { _, updated in updated }
         userContext = context
+        hasExplicitlyLoggedOut = false
 
         await dispatch(.userContext(context))
     }
@@ -485,6 +496,19 @@ public final class TraceKit {
 
         switch candidate.validated(againstRegistered: registered) {
         case let .success(normalized):
+            let previouslyEnabled = configuration.enabledDestinationIDs ?? registered
+            let newlyEnabled = normalized.enabledDestinationIDs ?? registered
+            let reenabledIdentifiers = newlyEnabled.subtracting(previouslyEnabled)
+            let sanitizedContext: UserContext?
+            if reenabledIdentifiers.isEmpty {
+                sanitizedContext = nil
+            } else {
+                let currentContext = await resolveUserContext()
+                sanitizedContext = hasExplicitlyLoggedOut
+                    ? nil
+                    : currentContext.map(privacyBoundary.sanitize)
+            }
+
             configuration = normalized
             if ownsFilterSnapshot {
                 TraceFilterSnapshot.shared.update(
@@ -492,7 +516,14 @@ public final class TraceKit {
                     enabledCategories: normalized.enabledCategories
                 )
             }
-            await router.apply(normalized)
+            if reenabledIdentifiers.isEmpty {
+                await router.apply(normalized)
+            } else {
+                await router.apply(
+                    normalized,
+                    synchronizingUserContext: sanitizedContext
+                )
+            }
             return true
 
         case let .failure(error):
@@ -587,6 +618,7 @@ public final class TraceKit {
         guard let contextProvider else { return nil }
 
         let context = await contextProvider.currentContext()
+        if let userContext { return userContext }
         userContext = context
         return context
     }

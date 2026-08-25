@@ -319,7 +319,10 @@ enum TraceKitSetup {
                 return false
             }
 
-            Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+            let mixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+            // 6.3.0에는 생성 시점 옵션이 없어 초기화 직후 적용한다. 이전 실행의 pending queue까지
+            // 무조건 ip=0으로 보장해야 하는 제품은 proxy 또는 해당 옵션을 지원하는 SDK가 필요하다.
+            mixpanel.useIPAddressForGeoLocation = false
             print("✅ [Mixpanel] 초기화 완료")
             return true
         #else

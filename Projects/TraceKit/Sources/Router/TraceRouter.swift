@@ -171,12 +171,35 @@ public actor TraceRouter {
     // MARK: - 런타임 설정
 
     /// 검증을 마친 런타임 설정을 반영한다.
-    func apply(_ configuration: TraceRuntimeConfiguration) {
+    ///
+    /// - Returns: 직전 설정에서는 꺼져 있었고 이번 설정에서 다시 켜진 identifier
+    @discardableResult
+    func apply(_ configuration: TraceRuntimeConfiguration) -> Set<String> {
+        applyConfiguration(configuration)
+    }
+
+    /// 설정 반영과 재활성화된 user-context 목적지의 상태 복구를 한 actor turn에서 처리한다.
+    @discardableResult
+    func apply(
+        _ configuration: TraceRuntimeConfiguration,
+        synchronizingUserContext context: UserContext?
+    ) -> Set<String> {
+        let reenabledIdentifiers = applyConfiguration(configuration)
+        synchronizeUserContext(context, to: reenabledIdentifiers)
+        return reenabledIdentifiers
+    }
+
+    private func applyConfiguration(_ configuration: TraceRuntimeConfiguration) -> Set<String> {
+        let previouslyEnabled = enabledIdentifiers ?? registeredIdentifiers
+        let newlyEnabled = configuration.enabledDestinationIDs ?? registeredIdentifiers
+
         runtimePolicies = configuration.destinationPolicies
         runtimeDefaultPolicy = configuration.defaultPolicy
         enabledIdentifiers = configuration.enabledDestinationIDs
 
-        guard runtimeBuffering != configuration.logBuffering else { return }
+        guard runtimeBuffering != configuration.logBuffering else {
+            return newlyEnabled.subtracting(previouslyEnabled)
+        }
 
         // 정책 전환 전에 기존 버퍼를 순서대로 내보낸다.
         // 전환 후 새 메시지가 먼저 나가 FIFO가 역전되거나, 잔류 메시지가
@@ -187,6 +210,24 @@ public actor TraceRouter {
 
         runtimeBuffering = configuration.logBuffering
         startBufferTimers()
+        return newlyEnabled.subtracting(previouslyEnabled)
+    }
+
+    /// 재활성화된 목적지가 다음 이벤트를 받기 전에 현재 사용자 상태를 복구한다.
+    ///
+    /// 일반 dispatch의 sampling/rate limit을 거치면 identity 동기화가 다시 누락될 수
+    /// 있으므로, 명시적으로 재활성화된 user-context registration에만 직접 enqueue한다.
+    private func synchronizeUserContext(
+        _ context: UserContext?,
+        to identifiers: Set<String>
+    ) {
+        guard !identifiers.isEmpty else { return }
+
+        for registration in registrations where identifiers.contains(registration.identifier) {
+            guard registration.userContext != nil else { continue }
+            guard isEnabled(registration.identifier) else { continue }
+            deliver(.userContext(context), to: registration)
+        }
     }
 
     // MARK: - Dispatch
