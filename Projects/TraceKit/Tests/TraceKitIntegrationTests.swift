@@ -229,6 +229,41 @@ struct TraceKitIntegrationTests {
         #expect(await destination.messages().map(\.message) == ["flush from configuration"])
     }
 
+    @Test("setBuffer는 handler 설치 후 첫 로그를 전달")
+    func setBufferInstallsHandlerBeforeFirstLog() async {
+        let destination = TestTraceDestination(identifier: "first-buffered")
+        let logger = await makeLogger(configuration: .debug)
+        let buffer = TraceBuffer(
+            policy: TraceBufferPolicy(
+                maxSize: 1,
+                flushInterval: 0,
+                flushOnLevel: nil
+            )
+        )
+        await logger.addDestination(destination)
+
+        await logger.setBuffer(buffer)
+        await logger.info("first")
+
+        #expect(await destination.messages().map(\.message) == ["first"])
+    }
+
+    @Test("중복 variadic metadata는 마지막 값을 사용")
+    func duplicateVariadicMetadataUsesLastValue() async throws {
+        let destination = TestTraceDestination(identifier: "metadata")
+        let logger = await makeLogger(configuration: .debug)
+        await logger.addDestination(destination)
+
+        await logger.info(
+            "duplicate metadata",
+            ("key", "first"),
+            ("key", "last")
+        )
+
+        let message = try #require(await destination.messages().first)
+        #expect(message.metadata?["key"]?.value as? String == "last")
+    }
+
     @Test("runtime configure는 기존 buffer 크기와 간격을 갱신")
     func runtimeConfigureUpdatesBufferPolicy() async {
         let destination = TestTraceDestination(identifier: "runtime-buffer")

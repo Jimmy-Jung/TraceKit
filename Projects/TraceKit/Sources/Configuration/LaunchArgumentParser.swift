@@ -69,7 +69,8 @@ public struct LaunchArgumentParser: Sendable {
 
         // 인자 인덱스 맵 생성
         let argMap = Dictionary(
-            uniqueKeysWithValues: arguments.enumerated().map { ($1, $0) }
+            arguments.enumerated().map { ($1, $0) },
+            uniquingKeysWith: { _, lastIndex in lastIndex }
         )
 
         // -logLevel <LEVEL>

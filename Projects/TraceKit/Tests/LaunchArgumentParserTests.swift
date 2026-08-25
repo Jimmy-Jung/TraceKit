@@ -285,6 +285,22 @@ struct LaunchArgumentParserTests {
         #expect(config?.flushInterval == 12)
     }
 
+    @Test("중복 설정 인자는 마지막 값을 사용")
+    func duplicateArgumentsUseLastValue() {
+        let config = LaunchArgumentParser.parse(
+            from: [
+                "app",
+                "-logLevel", "INFO",
+                "-logLevel", "ERROR",
+                "-bufferSize", "10",
+                "-bufferSize", "20",
+            ]
+        )
+
+        #expect(config?.minLevel == .error)
+        #expect(config?.bufferSize == 20)
+    }
+
     // MARK: - isDestinationEnabled Tests
 
     @Test("isDestinationEnabled 체크")

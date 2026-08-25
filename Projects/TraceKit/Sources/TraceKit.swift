@@ -779,6 +779,9 @@ public extension TraceKit {
     /// Variadic tuples를 [String: AnyCodable]로 변환
     nonisolated private static func convertToMetadata(_ metadata: [(String, Any)]) -> [String: AnyCodable]? {
         guard !metadata.isEmpty else { return nil }
-        return Dictionary(uniqueKeysWithValues: metadata.map { ($0, AnyCodable($1)) })
+        return Dictionary(
+            metadata.map { ($0, AnyCodable($1)) },
+            uniquingKeysWith: { _, lastValue in lastValue }
+        )
     }
 }
