@@ -315,6 +315,16 @@ struct LaunchArgumentParserTests {
         #expect(isEnabled == false)
     }
 
+    @Test("OSLog enable 인자 이름 인식")
+    func osLogEnableArgumentUsesCanonicalCapitalization() {
+        let isEnabled = LaunchArgumentParser.isDestinationEnabled(
+            .oslog,
+            in: ["app", "-enableOSLog"]
+        )
+
+        #expect(isEnabled == true)
+    }
+
     @Test("플래그 없으면 nil 반환")
     func noFlagReturnsNil() {
         // Given

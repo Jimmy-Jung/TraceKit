@@ -164,8 +164,9 @@ public struct LaunchArgumentParser: Sendable {
         _ destination: DestinationId,
         in arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> Bool? {
-        let enableKey = "-enable\(destination.rawValue.capitalized)"
-        let disableKey = "-disable\(destination.rawValue.capitalized)"
+        let argumentName = destination == .oslog ? "OSLog" : destination.rawValue.capitalized
+        let enableKey = "-enable\(argumentName)"
+        let disableKey = "-disable\(argumentName)"
 
         if arguments.contains(disableKey) {
             return false
