@@ -11,29 +11,49 @@ import TraceKit
 final class TraceStream: ObservableObject {
     static let shared = TraceStream()
 
-    @Published private(set) var logs: [TraceMessage] = []
+    @Published private(set) var records: [TraceTimelineItem] = []
 
-    private let maxLogs: Int
+    private let maxRecords: Int
 
-    private init(maxLogs: Int = 500) {
-        self.maxLogs = maxLogs
+    init(maxRecords: Int = 500) {
+        self.maxRecords = max(1, maxRecords)
+    }
+
+    var logs: [TraceMessage] {
+        records.compactMap { item in
+            guard case let .log(message) = item.signal else { return nil }
+            return message
+        }
+    }
+
+    func append(_ signal: TraceSignal) {
+        records.append(TraceTimelineItem(signal: signal))
+        trimOverflow()
     }
 
     func append(_ message: TraceMessage) {
-        logs.append(message)
-
-        if logs.count > maxLogs {
-            logs.removeFirst(logs.count - maxLogs)
-        }
+        append(.log(message))
     }
 
     func append(contentsOf messages: [TraceMessage]) {
-        for message in messages {
-            append(message)
-        }
+        append(contentsOf: messages.map(TraceSignal.log))
+    }
+
+    func append(contentsOf signals: [TraceSignal]) {
+        guard !signals.isEmpty else { return }
+
+        records.append(contentsOf: signals.map { TraceTimelineItem(signal: $0) })
+        trimOverflow()
     }
 
     func clear() {
-        logs.removeAll()
+        records.removeAll()
+    }
+
+    private func trimOverflow() {
+        let overflowCount = records.count - maxRecords
+        if overflowCount > 0 {
+            records.removeFirst(overflowCount)
+        }
     }
 }

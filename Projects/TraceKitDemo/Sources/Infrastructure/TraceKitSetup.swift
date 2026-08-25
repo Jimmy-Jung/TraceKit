@@ -18,7 +18,8 @@ import UIKit
 /// §4.9.1 "앱 초기화 — SwiftUI 앱 풀 스택 구성"의 레퍼런스 구현이다.
 ///
 /// 슬롯 구성:
-/// - 로깅: OSLog · File(bounded buffer) · InMemory(로그 뷰어)
+/// - 로컬 타임라인: InMemory(모든 semantic channel)
+/// - 로깅: OSLog · File(bounded buffer)
 /// - 크래시/에러: Firebase Crashlytics (에러 + breadcrumb + 사용자 컨텍스트)
 /// - 분석: Firebase Analytics
 /// - 성능: Firebase Performance (spanStarted/spanEnded lifecycle)
@@ -50,6 +51,9 @@ enum TraceKitSetup {
     private static var terminationObserver: NSObjectProtocol?
 
     @MainActor
+    private static var configurationTask: Task<Void, Never>?
+
+    @MainActor
     static var remoteConfigManager: FirebaseRemoteConfigManager? {
         guard isFirebaseConfigured else { return nil }
 
@@ -63,6 +67,18 @@ enum TraceKitSetup {
 
     @MainActor
     static func configure() async {
+        if let configurationTask {
+            await configurationTask.value
+            return
+        }
+
+        let task = Task { await performConfiguration() }
+        configurationTask = task
+        await task.value
+    }
+
+    @MainActor
+    private static func performConfiguration() async {
         let firebaseReady = configureFirebase()
         isFirebaseConfigured = firebaseReady
 
@@ -87,6 +103,13 @@ enum TraceKitSetup {
             }
         #endif
 
+        await TraceKit.info(
+            "초기화 전 버퍼링",
+            category: "Bootstrap",
+            metadata: ["phase": .string("preconfigure")]
+        )
+
+        let inMemoryDestination = InMemoryTraceDestination(stream: TraceStream.shared)
         var builder = TraceKitBuilder()
             .withPrivacyPolicy(privacy)
             .withConfiguration(.debug)
@@ -108,7 +131,12 @@ enum TraceKitSetup {
                 policy: DestinationPolicy(minimumLevel: .debug),
                 buffering: .bounded(maxCount: 100, flushEvery: 5)
             )
-            .addLogDestination(InMemoryTraceDestination(stream: TraceStream.shared))
+            .addLogDestination(inMemoryDestination)
+            .addErrorDestination(inMemoryDestination)
+            .addAnalyticsDestination(inMemoryDestination)
+            .addPerformanceDestination(inMemoryDestination)
+            .addUserContextDestination(inMemoryDestination)
+            .addDiagnosticDestination(inMemoryDestination)
 
         if firebaseReady {
             // ③ 벤더 슬롯 — 어댑터는 앱 Infrastructure 소유 (DIP)
@@ -146,7 +174,7 @@ enum TraceKitSetup {
                         policy: DestinationPolicy(
                             minimumLevel: .warning,
                             sampleRate: 1.0,
-                            rateLimit: .perMinute(60)   // 이벤트 과금 벤더 — 크래시 루프 방어 (§4.5)
+                            rateLimit: .perMinute(60) // 이벤트 과금 벤더 — 크래시 루프 방어 (§4.5)
                         )
                     )
                     .addPerformanceDestination(sentry)
@@ -178,8 +206,8 @@ enum TraceKitSetup {
 
         // ⑥ OOM·hang 진단 입력 source (§3.4)
         //    벤더 SDK가 같은 MetricKit payload를 자동 수집한다면 진단 destination 등록을
-        //    생략해 이중 보고를 막는다. 데모는 진단 destination을 등록하지 않으므로
-        //    payload는 로그·크래시 슬롯의 문맥으로만 남는다.
+        //    생략해 이중 보고를 막는다. 데모는 InMemory destination만 등록해
+        //    payload를 로컬 timeline에서 확인한다.
         MetricKitDiagnosticSource.shared.start()
 
         if let manager = remoteConfigManager {
@@ -226,7 +254,7 @@ enum TraceKitSetup {
                 ) as? [String: Any],
                 let dsn = plist["DSN"] as? String,
                 !dsn.isEmpty,
-                !dsn.contains("examplePublicKey")   // example 파일 그대로 복사한 경우 방어
+                !dsn.contains("examplePublicKey") // example 파일 그대로 복사한 경우 방어
             else {
                 print("ℹ️ [Sentry] Sentry.plist 없음 또는 DSN 미설정, Sentry 슬롯 비활성")
                 return false

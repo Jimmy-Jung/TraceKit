@@ -35,7 +35,7 @@ struct CategoryChip: View {
         Button(action: action) {
             Text(title)
                 .font(Theme.Typography.caption)
-                .foregroundColor(isSelected ? Theme.Colors.background : Theme.Colors.textSecondary)
+                .foregroundColor(isSelected ? Theme.Colors.onAccent : Theme.Colors.textSecondary)
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.vertical, Theme.Spacing.sm)
                 .background(isSelected ? Theme.Colors.accent : Theme.Colors.surfaceElevated)

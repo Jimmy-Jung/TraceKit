@@ -9,7 +9,7 @@ let project = Project(
     name: "TraceKitDemo",
     organizationName: "com.tracekit",
     packages: [
-        .local(path: .relativeToRoot("../.."))
+        .local(path: .relativeToRoot("../..")),
     ],
     targets: [
         .target(
@@ -17,21 +17,21 @@ let project = Project(
             destinations: .iOS,
             product: .app,
             bundleId: "com.tracekit.TraceKitDemo",
-            deploymentTargets: .iOS("15.0"),
+            deploymentTargets: .iOS("17.0"),
             infoPlist: .extendingDefault(
                 with: [
                     "UILaunchScreen": [:],
                     "UISupportedInterfaceOrientations": [
                         "UIInterfaceOrientationPortrait",
                         "UIInterfaceOrientationLandscapeLeft",
-                        "UIInterfaceOrientationLandscapeRight"
+                        "UIInterfaceOrientationLandscapeRight",
                     ],
                     "UISupportedInterfaceOrientations~ipad": [
                         "UIInterfaceOrientationPortrait",
                         "UIInterfaceOrientationPortraitUpsideDown",
                         "UIInterfaceOrientationLandscapeLeft",
-                        "UIInterfaceOrientationLandscapeRight"
-                    ]
+                        "UIInterfaceOrientationLandscapeRight",
+                    ],
                 ]
             ),
             sources: ["Sources/**"],
@@ -39,7 +39,7 @@ let project = Project(
                 .glob(
                     pattern: "Resources/**",
                     excluding: ["Resources/TraceKitDemo.entitlements"]
-                )
+                ),
             ],
             entitlements: "Resources/TraceKitDemo.entitlements",
             scripts: [
@@ -93,12 +93,12 @@ let project = Project(
                         "${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}",
                         "${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist",
                         "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/GoogleService-Info.plist",
-                        "$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)"
+                        "$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
                     ],
                     outputPaths: [
-                        "$(TARGET_BUILD_DIR)/.crashlytics_dsym_upload_marker"
+                        "$(TARGET_BUILD_DIR)/.crashlytics_dsym_upload_marker",
                     ]
-                )
+                ),
             ],
             dependencies: [
                 .package(product: "TraceKit", type: .runtime),
@@ -106,7 +106,7 @@ let project = Project(
                 .external(name: "FirebaseAnalytics"),
                 .external(name: "FirebasePerformance"),
                 .external(name: "FirebaseRemoteConfig"),
-                .external(name: "Sentry")
+                .external(name: "Sentry"),
             ],
             settings: .settings(
                 base: [
@@ -117,42 +117,57 @@ let project = Project(
                     "SWIFT_VERSION": "5.10",
                     "TARGETED_DEVICE_FAMILY": "1,2",
                     // Firebase 필수 링커 플래그 - Objective-C 카테고리 메서드 링크
-                    "OTHER_LDFLAGS": "$(inherited) -ObjC"
+                    "OTHER_LDFLAGS": "$(inherited) -ObjC",
                 ],
                 configurations: [
                     .debug(
                         name: .debug,
                         settings: [
                             // Debug는 실행 속도와 심볼 디버깅을 우선한다.
-                            "DEBUG_INFORMATION_FORMAT": "dwarf"
+                            "DEBUG_INFORMATION_FORMAT": "dwarf",
                         ]
                     ),
                     .release(
                         name: .release,
                         settings: [
                             // Release만 dSYM을 생성해 Crashlytics 심볼 업로드에 사용한다.
-                            "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym"
+                            "DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym",
                         ]
-                    )
+                    ),
                 ]
             )
-        )
+        ),
+        .target(
+            name: "TraceKitDemoTests",
+            destinations: .iOS,
+            product: .unitTests,
+            bundleId: "com.tracekit.TraceKitDemoTests",
+            deploymentTargets: .iOS("17.0"),
+            infoPlist: .default,
+            sources: ["Tests/**"],
+            dependencies: [
+                .target(name: "TraceKitDemo"),
+            ]
+        ),
     ],
     schemes: [
         .scheme(
             name: "TraceKitDemo",
             shared: true,
             buildAction: .buildAction(targets: ["TraceKitDemo"]),
+            testAction: .targets([
+                .testableTarget(target: .target("TraceKitDemoTests")),
+            ]),
             runAction: .runAction(
                 configuration: .debug,
                 arguments: .arguments(
                     launchArguments: [
                         .launchArgument(name: "-FIRDebugEnabled", isEnabled: true),
-                        .launchArgument(name: "-FIRAnalyticsDebugEnabled", isEnabled: true)
+                        .launchArgument(name: "-FIRAnalyticsDebugEnabled", isEnabled: true),
                     ]
                 )
             ),
             archiveAction: .archiveAction(configuration: .release)
-        )
+        ),
     ]
 )

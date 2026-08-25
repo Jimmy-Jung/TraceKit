@@ -3,19 +3,11 @@
 //
 // Created by jimmy on 2026-01-22.
 
+import Accessibility
 import Foundation
 import TraceKit
 
-/// Remote Config 설정 스냅샷
-struct RemoteConfigSnapshot {
-    let minLevel: TraceLevel
-    let samplingRate: Double
-    let isCrashlyticsEnabled: Bool
-    let isAnalyticsEnabled: Bool
-    let isPerformanceEnabled: Bool
-    let isSanitizerEnabled: Bool
-    let lastFetchTime: Date?
-    
+extension RemoteConfigSnapshot {
     var samplingRatePercentage: String {
         String(format: "%.0f%%", samplingRate * 100)
     }
@@ -29,85 +21,77 @@ struct RemoteConfigSnapshot {
 final class RemoteConfigControlViewModel: ObservableObject {
     @Published var currentConfig: RemoteConfigSnapshot?
     @Published var isFetching: Bool = false
-    @Published var lastFetchStatus: FetchStatus = .idle
+    @Published var lastFetchStatus: FetchStatus = .notFetched
     @Published var errorMessage: String?
     @Published var isRealtimeEnabled: Bool = false
     @Published var isRemoteConfigAvailable: Bool = false
-    
+
     // TraceKitSetup의 공유 인스턴스 사용
     private var remoteConfigManager: FirebaseRemoteConfigManager? {
         TraceKitSetup.remoteConfigManager
     }
-    
+
     enum FetchStatus {
-        case idle
+        case notFetched
         case fetching
         case success
         case failed
+        case throttled
         case realtimeUpdate // 실시간 업데이트로 인한 변경
-        
-        var displayText: String {
-            switch self {
-            case .idle: return "대기 중"
-            case .fetching: return "가져오는 중..."
-            case .success: return "성공"
-            case .failed: return "실패"
-            case .realtimeUpdate: return "자동 업데이트"
+
+        init(_ state: RemoteConfigFetchState) {
+            switch state {
+            case .notFetched: self = .notFetched
+            case .success: self = .success
+            case .failure: self = .failed
+            case .throttled: self = .throttled
             }
         }
-        
-        var color: Theme.Colors.Type {
+
+        var displayText: String {
             switch self {
-            case .idle: return Theme.Colors.self
-            case .fetching: return Theme.Colors.self
-            case .success: return Theme.Colors.self
-            case .failed: return Theme.Colors.self
-            case .realtimeUpdate: return Theme.Colors.self
+            case .notFetched: "가져온 기록 없음"
+            case .fetching: "가져오는 중..."
+            case .success: "성공"
+            case .failed: "실패"
+            case .throttled: "요청 제한됨"
+            case .realtimeUpdate: "자동 업데이트"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .notFetched: "clock"
+            case .fetching: "arrow.triangle.2.circlepath"
+            case .success: "checkmark.circle.fill"
+            case .failed: "xmark.circle.fill"
+            case .throttled: "hourglass.circle.fill"
+            case .realtimeUpdate: "bolt.horizontal.circle.fill"
             }
         }
     }
-    
+
     init() {
         // 초기 설정 로드
         Task {
             await loadCurrentConfig()
         }
-        
+
         // Remote Config 업데이트 알림 구독
         NotificationCenter.default.addObserver(
-            forName: .remoteConfigDidUpdate,
+            forName: .remoteConfigRealtimeDidUpdate,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
-            guard let self = self else { return }
-            
+        ) { [weak self] _ in
+            guard let self else { return }
+
             Task { @MainActor in
                 self.lastFetchStatus = .realtimeUpdate
                 await self.loadCurrentConfig()
-                
-                // 설정 변경 시간 업데이트
-                if var config = self.currentConfig {
-                    config = RemoteConfigSnapshot(
-                        minLevel: config.minLevel,
-                        samplingRate: config.samplingRate,
-                        isCrashlyticsEnabled: config.isCrashlyticsEnabled,
-                        isAnalyticsEnabled: config.isAnalyticsEnabled,
-                        isPerformanceEnabled: config.isPerformanceEnabled,
-                        isSanitizerEnabled: config.isSanitizerEnabled,
-                        lastFetchTime: Date()
-                    )
-                    self.currentConfig = config
-                }
-                
-                // 3초 후 상태 초기화
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if self.lastFetchStatus == .realtimeUpdate {
-                    self.lastFetchStatus = .idle
-                }
             }
         }
     }
-    
+
     /// 현재 Remote Config 설정 로드
     func loadCurrentConfig() async {
         guard let remoteConfigManager else {
@@ -117,23 +101,19 @@ final class RemoteConfigControlViewModel: ObservableObject {
 
         isRemoteConfigAvailable = true
         errorMessage = nil
-        let snapshot = RemoteConfigSnapshot(
-            minLevel: await remoteConfigManager.minimumTraceLevel,
-            samplingRate: await remoteConfigManager.samplingRate,
-            isCrashlyticsEnabled: await remoteConfigManager.isCrashlyticsEnabled,
-            isAnalyticsEnabled: await remoteConfigManager.isAnalyticsEnabled,
-            isPerformanceEnabled: await remoteConfigManager.isPerformanceEnabled,
-            isSanitizerEnabled: await remoteConfigManager.isSanitizerEnabled,
-            lastFetchTime: nil
-        )
-        
+        let snapshot = await remoteConfigManager.snapshot()
+
         currentConfig = snapshot
         isRealtimeEnabled = true
+        if lastFetchStatus != .fetching, lastFetchStatus != .realtimeUpdate {
+            lastFetchStatus = FetchStatus(snapshot.fetchState)
+        }
     }
-    
+
     /// Remote Config 새로고침 (Fetch & Activate)
     /// 캐시를 무시하고 서버에서 즉시 최신 설정을 가져옵니다.
     func fetchAndActivate() async {
+        guard !isFetching else { return }
         guard let remoteConfigManager else {
             applyUnavailableState()
             return
@@ -144,46 +124,20 @@ final class RemoteConfigControlViewModel: ObservableObject {
         errorMessage = nil
 
         // 캐시 무시하고 즉시 가져오기
-        let success = await remoteConfigManager.fetchAndActivateImmediately()
+        let snapshot = await remoteConfigManager.fetchAndActivateImmediately()
 
-        if success {
-            lastFetchStatus = .success
-            await loadCurrentConfig()
+        currentConfig = snapshot
+        lastFetchStatus = FetchStatus(snapshot.fetchState)
+        errorMessage = snapshot.fetchState == .failure ? "설정을 가져오는데 실패했습니다" : nil
 
-            // 현재 시간을 lastFetchTime으로 설정
-            if var config = currentConfig {
-                config = RemoteConfigSnapshot(
-                    minLevel: config.minLevel,
-                    samplingRate: config.samplingRate,
-                    isCrashlyticsEnabled: config.isCrashlyticsEnabled,
-                    isAnalyticsEnabled: config.isAnalyticsEnabled,
-                    isPerformanceEnabled: config.isPerformanceEnabled,
-                    isSanitizerEnabled: config.isSanitizerEnabled,
-                    lastFetchTime: Date()
-                )
-                currentConfig = config
-            }
-
-            // TraceKit에 즉시 적용
-            await remoteConfigManager.applyToTraceKit()
-        } else {
-            lastFetchStatus = .failed
-            errorMessage = "설정을 가져오는데 실패했습니다"
-        }
-        
         isFetching = false
-        
-        // 3초 후 상태 초기화
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        if lastFetchStatus != .fetching {
-            lastFetchStatus = .idle
-        }
+        AccessibilityNotification.Announcement("Remote Config \(lastFetchStatus.displayText)").post()
     }
 
     private func applyUnavailableState() {
         isRemoteConfigAvailable = false
         isRealtimeEnabled = false
-        lastFetchStatus = .idle
+        lastFetchStatus = .notFetched
         errorMessage = "Firebase가 설정되지 않아 Remote Config를 사용할 수 없습니다."
         currentConfig = RemoteConfigSnapshot(
             minLevel: .debug,
@@ -192,10 +146,12 @@ final class RemoteConfigControlViewModel: ObservableObject {
             isAnalyticsEnabled: false,
             isPerformanceEnabled: false,
             isSanitizerEnabled: true,
+            valueSource: .staticValue,
+            fetchState: .notFetched,
             lastFetchTime: nil
         )
     }
-    
+
     /// 긴급 디버깅 모드 시나리오
     func demonstrateEmergencyDebug() {
         // 실제로는 Firebase Console에서 수동으로 변경해야 함
@@ -208,7 +164,7 @@ final class RemoteConfigControlViewModel: ObservableObject {
             ]
         )
     }
-    
+
     /// A/B 테스트 시나리오
     func demonstrateABTest() {
         TraceLog.info(
@@ -220,29 +176,29 @@ final class RemoteConfigControlViewModel: ObservableObject {
             ]
         )
     }
-    
+
     /// 설정 변경 여부 확인
     func hasConfigChanged(from previous: RemoteConfigSnapshot?) -> Bool {
-        guard let previous = previous, let current = currentConfig else {
+        guard let previous, let current = currentConfig else {
             return false
         }
-        
+
         return previous.minLevel != current.minLevel ||
-               previous.samplingRate != current.samplingRate ||
-               previous.isCrashlyticsEnabled != current.isCrashlyticsEnabled ||
-               previous.isAnalyticsEnabled != current.isAnalyticsEnabled ||
-               previous.isPerformanceEnabled != current.isPerformanceEnabled ||
-               previous.isSanitizerEnabled != current.isSanitizerEnabled
+            previous.samplingRate != current.samplingRate ||
+            previous.isCrashlyticsEnabled != current.isCrashlyticsEnabled ||
+            previous.isAnalyticsEnabled != current.isAnalyticsEnabled ||
+            previous.isPerformanceEnabled != current.isPerformanceEnabled ||
+            previous.isSanitizerEnabled != current.isSanitizerEnabled
     }
-    
+
     /// 마지막 갱신 시간 표시
     var lastFetchTimeDisplay: String {
         guard let fetchTime = currentConfig?.lastFetchTime else {
             return "아직 갱신하지 않음"
         }
-        
+
         let interval = Date().timeIntervalSince(fetchTime)
-        
+
         if interval < 60 {
             return "방금 전"
         } else if interval < 3600 {
@@ -251,6 +207,26 @@ final class RemoteConfigControlViewModel: ObservableObject {
         } else {
             let hours = Int(interval / 3600)
             return "\(hours)시간 전"
+        }
+    }
+}
+
+extension RemoteConfigValueSource {
+    var displayText: String {
+        switch self {
+        case .remote: "Remote"
+        case .defaultValue: "앱 기본값"
+        case .staticValue: "정적 기본값"
+        case .mixed: "혼합"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .remote: "icloud.and.arrow.down.fill"
+        case .defaultValue: "shippingbox.fill"
+        case .staticValue: "questionmark.circle"
+        case .mixed: "square.stack.3d.up.fill"
         }
     }
 }

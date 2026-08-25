@@ -8,8 +8,15 @@ import TraceKit
 
 /// 데모 앱 로그 뷰어용 인메모리 목적지
 ///
-/// 지원 채널: 로그. 레벨 필터는 `DestinationPolicy`가 담당한다.
-actor InMemoryTraceDestination: TraceLogDestination {
+/// 모든 semantic channel을 같은 timeline에서 확인한다.
+actor InMemoryTraceDestination:
+    TraceLogDestination,
+    TraceErrorDestination,
+    TraceAnalyticsDestination,
+    TracePerformanceDestination,
+    TraceUserContextDestination,
+    TraceDiagnosticDestination
+{
     nonisolated let identifier = "in-memory"
 
     private let stream: TraceStream
@@ -19,9 +26,35 @@ actor InMemoryTraceDestination: TraceLogDestination {
     }
 
     func log(_ message: TraceMessage) async {
-        await MainActor.run {
-            stream.append(message)
-        }
+        await stream.append(.log(message))
+    }
+
+    func record(_ error: TraceError) async {
+        await stream.append(.error(error))
+    }
+
+    func track(_ event: TraceEvent) async {
+        await stream.append(.event(event))
+    }
+
+    func track(_ screenView: TraceScreenView) async {
+        await stream.append(.screenView(screenView))
+    }
+
+    func spanStarted(_ span: TraceSpanStarted) async {
+        await stream.append(.spanStarted(span))
+    }
+
+    func spanEnded(_ span: TraceSpanEnded) async {
+        await stream.append(.spanEnded(span))
+    }
+
+    func setUserContext(_ context: UserContext?) async {
+        await stream.append(.userContext(context))
+    }
+
+    func record(_ diagnostic: TraceDiagnostic) async {
+        await stream.append(.diagnostic(diagnostic))
     }
 
     /// 메모리 저장이라 별도 flush가 없다.

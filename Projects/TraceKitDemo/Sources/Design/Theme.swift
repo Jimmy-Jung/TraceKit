@@ -4,44 +4,48 @@
 // Created by jimmy on 2025-12-15.
 
 import SwiftUI
+import UIKit
 
 enum Theme {
     // MARK: - Colors
 
     enum Colors {
-        static let background = Color(hex: 0x0F0F0F)
-        static let surface = Color(hex: 0x1A1A1A)
-        static let surfaceElevated = Color(hex: 0x252525)
+        static let background = Color(uiColor: .systemBackground)
+        static let surface = Color(uiColor: .secondarySystemBackground)
+        static let surfaceElevated = Color(uiColor: .tertiarySystemBackground)
 
-        static let textPrimary = Color(hex: 0xF5F5F5)
-        static let textSecondary = Color(hex: 0x9E9E9E)
-        static let textTertiary = Color(hex: 0x616161)
+        static let textPrimary = Color.primary
+        static let textSecondary = Color.secondary
+        static let textTertiary = Color(uiColor: .secondaryLabel)
 
-        static let accent = Color(hex: 0x00D4AA)
-        static let accentMuted = Color(hex: 0x00D4AA).opacity(0.2)
+        static let accent = Color(uiColor: .systemTeal)
+        static let accentMuted = Color(uiColor: .systemTeal).opacity(0.16)
+        static let onAccent = Color.black
+        static let information = Color(uiColor: .systemBlue)
+        static let success = Color(uiColor: .systemGreen)
 
-        static let border = Color(hex: 0x2A2A2A)
-        static let divider = Color(hex: 0x1F1F1F)
+        static let border = Color(uiColor: .separator)
+        static let divider = Color(uiColor: .separator)
 
         // Log Level Colors
-        static let verbose = Color(hex: 0x757575)
-        static let debug = Color(hex: 0x64B5F6)
-        static let info = Color(hex: 0x81C784)
-        static let warning = Color(hex: 0xFFD54F)
-        static let error = Color(hex: 0xE57373)
-        static let fatal = Color(hex: 0xF44336)
+        static let verbose = Color(uiColor: .secondaryLabel)
+        static let debug = Color(uiColor: .systemIndigo)
+        static let info = information
+        static let warning = Color(uiColor: .systemOrange)
+        static let error = Color(uiColor: .systemRed)
+        static let fatal = Color(uiColor: .systemPink)
     }
 
     // MARK: - Typography
 
     enum Typography {
-        static let largeTitle = Font.system(size: 28, weight: .bold, design: .default)
-        static let title = Font.system(size: 20, weight: .semibold, design: .default)
-        static let headline = Font.system(size: 17, weight: .semibold, design: .default)
-        static let body = Font.system(size: 15, weight: .regular, design: .default)
-        static let caption = Font.system(size: 13, weight: .regular, design: .default)
-        static let mono = Font.system(size: 13, weight: .regular, design: .monospaced)
-        static let monoSmall = Font.system(size: 11, weight: .regular, design: .monospaced)
+        static let largeTitle = Font.largeTitle.bold()
+        static let title = Font.title2.weight(.semibold)
+        static let headline = Font.headline
+        static let body = Font.body
+        static let caption = Font.caption
+        static let mono = Font.system(.caption, design: .monospaced)
+        static let monoSmall = Font.system(.caption2, design: .monospaced)
     }
 
     // MARK: - Spacing
@@ -63,20 +67,6 @@ enum Theme {
     }
 }
 
-// MARK: - Color Extension
-
-extension Color {
-    init(hex: UInt, alpha: Double = 1.0) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255,
-            opacity: alpha
-        )
-    }
-}
-
 // MARK: - TraceLevel Color Extension
 
 import TraceKit
@@ -84,12 +74,12 @@ import TraceKit
 extension TraceLevel {
     var color: Color {
         switch self {
-        case .verbose: return Theme.Colors.verbose
-        case .debug: return Theme.Colors.debug
-        case .info: return Theme.Colors.info
-        case .warning: return Theme.Colors.warning
-        case .error: return Theme.Colors.error
-        case .fatal: return Theme.Colors.fatal
+        case .verbose: Theme.Colors.verbose
+        case .debug: Theme.Colors.debug
+        case .info: Theme.Colors.info
+        case .warning: Theme.Colors.warning
+        case .error: Theme.Colors.error
+        case .fatal: Theme.Colors.fatal
         }
     }
 }

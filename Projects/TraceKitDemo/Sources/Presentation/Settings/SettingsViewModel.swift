@@ -17,9 +17,9 @@ final class SettingsViewModel: ObservableObject {
     @Published var flushInterval: Double = 5.0
 
     @Published var showAppliedFeedback: Bool = false
-    
+
     // MARK: - Firebase Remote Config
-    
+
     @Published var remoteConfigStatus: String = "대기 중"
     @Published var isRefreshingConfig: Bool = false
     @Published var remoteMinLevel: String = "-"
@@ -61,7 +61,7 @@ final class SettingsViewModel: ObservableObject {
         // Capture values before async context for concurrency safety
         let levelName = minLevel.name
         let rate = sampleRate
-        
+
         Task {
             await TraceKit.configure(configuration)
             await TraceKit.info(
@@ -85,9 +85,9 @@ final class SettingsViewModel: ObservableObject {
 
         applySettings()
     }
-    
+
     // MARK: - Firebase Remote Config Actions
-    
+
     func loadRemoteConfigStatus() {
         Task {
             guard let manager = TraceKitSetup.remoteConfigManager else {
@@ -98,17 +98,19 @@ final class SettingsViewModel: ObservableObject {
                 return
             }
 
-            remoteMinLevel = await manager.minimumTraceLevel.name
-            remoteSamplingRate = String(format: "%.2f", await manager.samplingRate)
+            let snapshot = await manager.snapshot()
+            remoteMinLevel = snapshot.minLevel.name
+            remoteSamplingRate = String(format: "%.2f", snapshot.samplingRate)
             remoteConfigStatus = "로드됨"
-            remoteConfigLastFetch = formatDate(Date())
+            remoteConfigLastFetch = snapshot.lastFetchTime.map(formatDate) ?? "-"
         }
     }
-    
+
     func refreshRemoteConfig() {
+        guard !isRefreshingConfig else { return }
         isRefreshingConfig = true
         remoteConfigStatus = "가져오는 중..."
-        
+
         Task {
             guard let manager = TraceKitSetup.remoteConfigManager else {
                 remoteConfigStatus = "Firebase 미설정"
@@ -116,33 +118,32 @@ final class SettingsViewModel: ObservableObject {
                 return
             }
 
-            let success = await manager.fetchAndActivate()
-            
-            if success {
-                await manager.applyToTraceKit()
-                remoteConfigStatus = "적용 완료"
-                
-                remoteMinLevel = await manager.minimumTraceLevel.name
-                remoteSamplingRate = String(format: "%.2f", await manager.samplingRate)
-                remoteConfigLastFetch = formatDate(Date())
-                
+            let snapshot = await manager.fetchAndActivate()
+
+            if snapshot.fetchState == .success {
+                remoteConfigStatus = "Remote 활성 완료"
+
+                remoteMinLevel = snapshot.minLevel.name
+                remoteSamplingRate = String(format: "%.2f", snapshot.samplingRate)
+                remoteConfigLastFetch = snapshot.lastFetchTime.map(formatDate) ?? "-"
+
                 await TraceKit.info(
                     "Remote Config 갱신 완료",
                     category: "Settings"
                 )
             } else {
-                remoteConfigStatus = "가져오기 실패"
-                
+                remoteConfigStatus = snapshot.fetchState == .throttled ? "요청 제한됨" : "가져오기 실패"
+
                 await TraceKit.warning(
                     "Remote Config 갱신 실패",
                     category: "Settings"
                 )
             }
-            
+
             isRefreshingConfig = false
         }
     }
-    
+
     // MARK: - Log File Actions
 
     func loadLogFiles() {
@@ -251,7 +252,7 @@ final class SettingsViewModel: ObservableObject {
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
     }
-    
+
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .short

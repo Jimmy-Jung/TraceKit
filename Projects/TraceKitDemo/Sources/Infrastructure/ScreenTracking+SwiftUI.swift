@@ -95,17 +95,17 @@ public struct TraceContextScope<Content: View>: View {
     public var body: some View {
         content()
             .environment(\.traceContextID, contextID)
-            #if canImport(UIKit)
-                .background(
-                    WindowSceneReader { scene in
-                        let resolved = TraceContextID(scene.session.persistentIdentifier)
-                        guard contextID != resolved else { return }
-                        contextID = resolved
-                    }
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-                )
-            #endif
+        #if canImport(UIKit)
+            .background(
+                WindowSceneReader { scene in
+                    let resolved = TraceContextID(scene.session.persistentIdentifier)
+                    guard contextID != resolved else { return }
+                    contextID = resolved
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            )
+        #endif
     }
 }
 
@@ -159,6 +159,10 @@ private struct TrackScreenModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.task(id: contextID?.rawValue) {
+            // TraceContextScope가 첫 프레임 이후 UIWindowScene을 해석하므로
+            // nil 상태에서는 보고하지 않아 동일 화면이 두 번 집계되는 것을 막는다.
+            guard let contextID else { return }
+
             await TraceKit.trackScreen(
                 name,
                 contextID: contextID,
@@ -173,7 +177,7 @@ private struct TrackScreenModifier: ViewModifier {
 public extension View {
     /// 화면 진입을 TraceKit 화면 채널로 보고한다.
     ///
-    /// `contextID`가 nil이면 그대로 nil로 전달한다 — 화면을 임의로 추론하지 않는다.
+    /// `contextID`가 nil이면 scene 식별자가 주입될 때까지 보고를 보류한다.
     ///
     /// - Parameters:
     ///   - name: 논리적 화면 이름 (예: `"Cart"`)

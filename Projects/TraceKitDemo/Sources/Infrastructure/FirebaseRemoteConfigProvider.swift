@@ -34,6 +34,15 @@ import TraceKit
 /// | `tracekit_enable_performance` | Bool | `firebase.performance` 활성/비활성 |
 /// | `tracekit_enable_sanitizer` | Bool | **무시** — 개인정보 경계는 원격 완화 불가(R-5) |
 actor FirebaseRemoteConfigProvider: TraceConfigProvider {
+    private static let displayedKeys = [
+        "tracekit_min_level",
+        "tracekit_sampling_rate",
+        "tracekit_enable_crashlytics",
+        "tracekit_enable_analytics",
+        "tracekit_enable_performance",
+        "tracekit_enable_sanitizer",
+    ]
+
     private let remoteConfig: RemoteConfig
     private var continuations: [UUID: AsyncStream<TraceRuntimeConfiguration>.Continuation] = [:]
     private var listenerRegistration: ConfigUpdateListenerRegistration?
@@ -114,6 +123,32 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
         continuations.removeAll()
     }
 
+    func snapshot() -> RemoteConfigSnapshot {
+        makeSnapshot(fetchState: fetchState)
+    }
+
+    func fetchAndSnapshot(ignoringCache: Bool = false) async -> RemoteConfigSnapshot {
+        let success = await fetchAndActivate(ignoringCache: ignoringCache)
+        let resolvedFetchState: RemoteConfigFetchState = success
+            ? .success
+            : (fetchState == .throttled ? .throttled : .failure)
+        return makeSnapshot(fetchState: resolvedFetchState)
+    }
+
+    private func makeSnapshot(fetchState: RemoteConfigFetchState) -> RemoteConfigSnapshot {
+        RemoteConfigSnapshot(
+            minLevel: TraceLevel.from(remoteConfig["tracekit_min_level"].stringValue) ?? .info,
+            samplingRate: remoteConfig["tracekit_sampling_rate"].numberValue.doubleValue,
+            isCrashlyticsEnabled: remoteConfig["tracekit_enable_crashlytics"].boolValue,
+            isAnalyticsEnabled: remoteConfig["tracekit_enable_analytics"].boolValue,
+            isPerformanceEnabled: remoteConfig["tracekit_enable_performance"].boolValue,
+            isSanitizerEnabled: remoteConfig["tracekit_enable_sanitizer"].boolValue,
+            valueSource: RemoteConfigValueSource.summarized(Self.displayedKeys.map(valueSource(for:))),
+            fetchState: fetchState,
+            lastFetchTime: remoteConfig.lastFetchTime
+        )
+    }
+
     // MARK: - Private
 
     private func startListeningIfNeeded() {
@@ -126,8 +161,21 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
     }
 
     private func activateAndBroadcast() async {
-        _ = try? await remoteConfig.activate()
-        broadcast()
+        do {
+            let changed = try await remoteConfig.activate()
+            guard changed else { return }
+
+            broadcast()
+            await MainActor.run {
+                NotificationCenter.default.post(name: .remoteConfigRealtimeDidUpdate, object: nil)
+            }
+        } catch {
+            await TraceKit.warning(
+                "Remote Config 실시간 활성화 실패",
+                category: "Configuration",
+                metadata: ["reason": .string(String(describing: type(of: error)))]
+            )
+        }
     }
 
     private func broadcast() {
@@ -143,6 +191,25 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
 
         listenerRegistration?.remove()
         listenerRegistration = nil
+    }
+
+    private var fetchState: RemoteConfigFetchState {
+        switch remoteConfig.lastFetchStatus {
+        case .noFetchYet: .notFetched
+        case .success: .success
+        case .failure: .failure
+        case .throttled: .throttled
+        @unknown default: .failure
+        }
+    }
+
+    private func valueSource(for key: String) -> RemoteConfigValueSource {
+        switch remoteConfig[key].source {
+        case .remote: .remote
+        case .default: .defaultValue
+        case .static: .staticValue
+        @unknown default: .staticValue
+        }
     }
 
     /// Remote Config 값을 런타임 설정으로 변환한다.

@@ -23,14 +23,13 @@ struct TraceKitDemoApp: App {
                     }
                 }
             }
-                .preferredColorScheme(.dark)
-                .task {
-                    guard !isConfigured else { return }
+            .task {
+                guard !isConfigured else { return }
 
-                    await TraceKitSetup.configure()
-                    await TraceKit.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
-                    isConfigured = true
-                }
+                await TraceKitSetup.configure()
+                await TraceKit.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
+                isConfigured = true
+            }
         }
     }
 }
