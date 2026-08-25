@@ -22,7 +22,9 @@
 - [x] 파일 크기 rotation과 retention 자동 정리가 실제로 동작하도록 수정한다.
 - [x] crash marker가 있는 비정상 종료만 복구하고 정상 종료 데이터는 crash로 오인하지 않도록 한다.
 - [x] buffer handler 설치 전 로그 유실과 metadata/Launch Argument 중복 key fatal error를 제거한다.
-- [ ] README와 Documents의 설치 URL, 버전, 공개 API, 제품·플랫폼 설명을 현재 코드와 일치시킨다.
+- [x] `isDestinationEnabled(.oslog)`가 canonical `-enableOSLog` 표기를 인식하도록 한다.
+- [x] Demo 시작과 Crash 탭의 복구 호출 경쟁을 제거하고 1회 복구 결과를 화면에 전달한다.
+- [x] README와 Documents의 설치 URL, 버전, 공개 API, 제품·플랫폼 설명을 현재 코드와 일치시킨다.
 
 ## 최종 검증
 
