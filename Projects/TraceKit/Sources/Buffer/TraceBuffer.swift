@@ -67,7 +67,7 @@ public actor TraceBuffer {
         autoFlushTask?.cancel()
         autoFlushTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(self?.policy.flushInterval ?? 0 * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64((self?.policy.flushInterval ?? 0) * 1_000_000_000))
 
                 guard !Task.isCancelled else { break }
                 await self?.performFlush()

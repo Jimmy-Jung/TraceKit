@@ -128,6 +128,38 @@ struct TraceBufferTests {
         await buffer.stopAutoFlush()
     }
 
+    @Test("자동 플러시 간격은 초 단위로 적용")
+    func autoFlushIntervalUsesSeconds() async {
+        // Given
+        let policy = TraceBufferPolicy(maxSize: 100, flushInterval: 0.05, flushOnLevel: nil)
+        let buffer = TraceBuffer(policy: policy)
+
+        actor FlushCounter {
+            var count = 0
+
+            func increment() {
+                count += 1
+            }
+        }
+
+        let counter = FlushCounter()
+        await buffer.startAutoFlush { _ in
+            await counter.increment()
+        }
+        await buffer.append(createTestMessage(level: .info))
+
+        // When: 설정한 50ms보다 짧게 대기
+        try? await Task.sleep(for: .milliseconds(5))
+
+        // Then
+        #expect(await counter.count == 0)
+
+        try? await Task.sleep(for: .milliseconds(70))
+        #expect(await counter.count == 1)
+
+        await buffer.stopAutoFlush()
+    }
+
     // MARK: - Flush On Level Tests
 
     @Test("특정 레벨 이상에서 즉시 플러시")

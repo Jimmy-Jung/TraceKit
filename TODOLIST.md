@@ -14,7 +14,7 @@
 
 ## Todo
 
-- [ ] 자동 flush 간격을 초 단위 nanoseconds로 정확히 변환하고 양수 interval 회귀 테스트를 추가한다.
+- [x] 자동 flush 간격을 초 단위 nanoseconds로 정확히 변환하고 양수 interval 회귀 테스트를 추가한다.
 - [ ] sanitizer가 message, metadata, UserContext 전체를 정제하고 활성화 설정이 실제 sanitizer 주입과 일치하도록 한다.
 - [ ] `CrashTracePreserver.persistSync()`의 lock과 mmap pointer 수명을 안전하게 만들고 TSan race를 제거한다.
 - [ ] custom signal handler가 기존 handler와 crash semantics를 훼손하지 않도록 정리한다.
