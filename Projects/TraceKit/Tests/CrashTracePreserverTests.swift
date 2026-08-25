@@ -6,6 +6,9 @@
 import Foundation
 import Testing
 @testable import TraceKit
+#if os(macOS)
+import Darwin
+#endif
 
 // MARK: - CrashTracePreserver Tests
 
@@ -368,6 +371,51 @@ struct CrashTracePreserverTests {
         let mmapURL = tempURL.deletingPathExtension().appendingPathExtension("mmap")
         try? FileManager.default.removeItem(at: mmapURL)
     }
+
+    #if os(macOS)
+    @Test("signal handler는 마커 기록 후 원 signal로 종료")
+    func signalHandlerPreservesNativeTermination() throws {
+        let markerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_signal_handler_\(UUID().uuidString).mmap")
+        let previousHandlerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_previous_signal_handler_\(UUID().uuidString).marker")
+        _ = FileManager.default.createFile(atPath: markerURL.path, contents: Data(count: 64))
+        _ = FileManager.default.createFile(atPath: previousHandlerURL.path, contents: Data(count: 64))
+        defer {
+            try? FileManager.default.removeItem(at: markerURL)
+            try? FileManager.default.removeItem(at: previousHandlerURL)
+        }
+
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let buildFiles = FileManager.default.enumerator(
+            at: packageRoot.appendingPathComponent(".build"),
+            includingPropertiesForKeys: [.isExecutableKey]
+        )
+        let helperURL = try #require(
+            buildFiles?.compactMap { $0 as? URL }.first {
+                $0.lastPathComponent == "TraceKitSignalHandlerTestHelper"
+                    && (try? $0.resourceValues(forKeys: [.isExecutableKey]).isExecutable) == true
+            }
+        )
+        let process = Process()
+        process.executableURL = helperURL
+        process.arguments = [markerURL.path, previousHandlerURL.path]
+        try process.run()
+        process.waitUntilExit()
+
+        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(process.terminationStatus == SIGABRT)
+
+        let marker = try Data(contentsOf: markerURL)
+        #expect(String(decoding: marker.prefix(6), as: UTF8.self) == "CRASH\n")
+        let previousMarker = try Data(contentsOf: previousHandlerURL)
+        #expect(String(decoding: previousMarker.prefix(9), as: UTF8.self) == "PREVIOUS\n")
+    }
+    #endif
 
     // MARK: - Helper
 

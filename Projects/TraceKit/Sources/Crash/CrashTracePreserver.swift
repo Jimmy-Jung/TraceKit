@@ -4,6 +4,7 @@
 // Created by jimmy on 2025-12-15.
 
 import Foundation
+import TraceKitSignalHandler
 
 /// mmap 리소스와 동기 접근을 하나의 안정적인 reference에 보관합니다.
 private final class CrashMmapStorage: @unchecked Sendable {
@@ -13,7 +14,6 @@ private final class CrashMmapStorage: @unchecked Sendable {
     private let size: Int
     private var pointer: UnsafeMutableRawPointer?
     private var fileDescriptor: Int32 = -1
-    private var isReservedForSignalHandler = false
 
     init(storageURL: URL, size: Int) {
         self.size = size
@@ -53,9 +53,7 @@ private final class CrashMmapStorage: @unchecked Sendable {
 
     deinit {
         lock.lock()
-        if !isReservedForSignalHandler {
-            cleanupLocked()
-        }
+        cleanupLocked()
         lock.unlock()
     }
 
@@ -91,19 +89,9 @@ private final class CrashMmapStorage: @unchecked Sendable {
         msync(pointer, size, MS_SYNC)
     }
 
-    func reserveForSignalHandler() -> (pointer: UnsafeMutableRawPointer, size: Int)? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let pointer else { return nil }
-
-        isReservedForSignalHandler = true
-        return (pointer, size)
-    }
-
     func cleanup() {
         lock.lock()
         defer { lock.unlock() }
-        guard !isReservedForSignalHandler else { return }
         cleanupLocked()
     }
 
@@ -214,8 +202,11 @@ public actor CrashTracePreserver {
 
     /// 현재 preserver의 mmap 포인터로 시그널 핸들러를 설치
     public func installSignalHandlers() {
-        guard let region = mmapStorage.reserveForSignalHandler() else { return }
-        Self.registerSignalHandlersUnsafe(mmapPtr: region.pointer, mmapSize: region.size)
+        let markerURL = storageURL.deletingPathExtension().appendingPathExtension("mmap")
+        let result = markerURL.path.withCString(tracekit_install_fatal_signal_handlers)
+        if result != 0 {
+            print("Failed to install crash signal handlers: \(result)")
+        }
     }
 
     /// 현재 버퍼 내용 확인
@@ -251,65 +242,19 @@ public extension CrashTracePreserver {
     /// 크래시 시그널 핸들러 등록
     /// - Note: SIGABRT, SIGSEGV 등 처리
     /// - Parameter preserver: 크래시 로그를 저장할 preserver
-    static func registerSignalHandlers(preserver _: CrashTracePreserver) {
-        // Actor는 전역 변수로 저장 불가하므로, 약한 참조 사용
-        // 실제 프로덕션에서는 전역 mmap 포인터를 직접 사용
-
-        let signals: [Int32] = [SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP]
-
-        for sig in signals {
-            signal(sig) { signalNumber in
-                // Signal-safe 작업만 수행
-                // 1. 크래시 발생 기록 (전역 preserver 접근 필요)
-                // 2. 최소한의 정보 저장
-
-                // 주의: 여기서는 preserver에 접근할 수 없음
-                // 해결책: 전역 변수나 static 변수 사용
-
-                // 일단 기본 동작으로 종료
-                exit(signalNumber)
-            }
+    @available(*, deprecated, message: "Use await preserver.installSignalHandlers()")
+    static func registerSignalHandlers(preserver: CrashTracePreserver) {
+        Task {
+            await preserver.installSignalHandlers()
         }
     }
 
-    /// 전역 preserver를 사용한 Signal Handler 등록
-    /// - Note: 더 안전한 방법. mmap 포인터를 직접 사용
+    /// Raw pointer 기반 handler는 수명 보장이 불가능해 더 이상 설치하지 않습니다.
+    @available(*, deprecated, message: "Use await preserver.installSignalHandlers()")
     static func registerSignalHandlersUnsafe(
-        mmapPtr: UnsafeMutableRawPointer?,
-        mmapSize: Int
+        mmapPtr _: UnsafeMutableRawPointer?,
+        mmapSize _: Int
     ) {
-        guard let ptr = mmapPtr else { return }
-
-        // 전역 변수에 저장 (Signal Handler에서 접근)
-        crashMmapPtr = ptr
-        crashMmapSize = mmapSize
-
-        let signals: [Int32] = [SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP]
-
-        for sig in signals {
-            signal(sig) { signalNumber in
-                // Signal-safe 작업
-                guard let ptr = crashMmapPtr else {
-                    exit(signalNumber)
-                }
-
-                // "CRASH" 마커 쓰기
-                let marker = "CRASH\n"
-                _ = marker.withCString { cstr in
-                    memcpy(ptr, cstr, min(6, crashMmapSize))
-                }
-
-                // 동기화
-                msync(ptr, crashMmapSize, MS_SYNC)
-
-                // 종료
-                exit(signalNumber)
-            }
-        }
+        // Intentionally left blank. The instance API owns a pre-opened file descriptor.
     }
 }
-
-// MARK: - 전역 변수 (Signal Handler용)
-
-private nonisolated(unsafe) var crashMmapPtr: UnsafeMutableRawPointer?
-private nonisolated(unsafe) var crashMmapSize: Int = 0

@@ -27,17 +27,33 @@ let package = Package(
         // MARK: - Core TraceKit Target
         .target(
             name: "TraceKit",
-            dependencies: [],
+            dependencies: ["TraceKitSignalHandler"],
             path: "Projects/TraceKit/Sources",
             exclude: [
                 "Crash/CRASH_PRESERVER_GUIDE.md"
             ]
         ),
+
+        .target(
+            name: "TraceKitSignalHandler",
+            path: "Projects/TraceKitSignalHandler",
+            publicHeadersPath: "include"
+        ),
+
+        .executableTarget(
+            name: "TraceKitSignalHandlerTestHelper",
+            dependencies: ["TraceKitSignalHandler"],
+            path: "Projects/TraceKitSignalHandlerTestHelper"
+        ),
         
         // MARK: - TraceKit Tests
         .testTarget(
             name: "TraceKitTests",
-            dependencies: ["TraceKit"],
+            dependencies: [
+                "TraceKit",
+                "TraceKitSignalHandler",
+                "TraceKitSignalHandlerTestHelper"
+            ],
             path: "Projects/TraceKit/Tests"
         )
     ]
