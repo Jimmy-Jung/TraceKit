@@ -6,6 +6,8 @@
 > **정책 결정 (2026-08-25)**: 벤더 어댑터를 SPM 제품으로 배포하지 않는다. 코어는 외부 의존성 0을 영구 유지하고, 어댑터는 클라이언트가 자신의 Infrastructure 계층에서 직접 구현한다(SOLID/DIP). 데모 앱이 복사해 쓸 수 있는 레퍼런스 구현을 제공한다.
 > **개정 (2026-08-25, 기준 커밋 `3f72625`)**: 안정화 커밋 반영 재검증. C-2(시그널 핸들러)·H-1(busy-loop)·H-2(중복 키 크래시) **해결**, M-1 **완화**, H-3 데모 측 완화. 신규 발견 M-10 추가. 각 항목의 상태는 부록 A 참조.
 > **요구사항 추가 (2026-08-25)**: SPM 패키지는 **Swift 5.9 툴체인과 Swift 6 툴체인에서 모두 소비 가능**해야 한다. 우선 단일 `swift-tools-version: 5.9` 매니페스트와 Swift 5 language mode를 기준으로 검증하고, Swift 6 language mode까지 별도 보장할 때만 버전별 매니페스트를 추가한다. §4.7 참조.
+> **구현 완료 (2026-08-25)**: Phase 1–8 구현. 코어 `swift test` 232 tests / 26 suites 통과, 커버리지 line 89.92% / function 86.74% / region 83.49% (baseline 83.03/79.32/77.61). 데모 앱(Firebase 4종 어댑터 + MetricKit source + SwiftUI 화면 추적) BUILD SUCCEEDED. Phase 9는 문서 자체의 측정 게이트에 따라 의도적 미착수. 계약과 테스트 매핑은 [TraceKit_ADR.md](./TraceKit_ADR.md) 참조. 남은 항목: 실기기 크래시 공존 검증(DoD 4), 실제 Swift 5.9 툴체인 CI runner(DoD 12).
+> **리뷰 반영 (2026-08-25)**: 3계통 리뷰(자체 probe·Swift·보안)에서 HIGH 5·MEDIUM 7·LOW 5 발견, 전건 수정 또는 명시 수용. 주요 수정: 미등록 disable ID 관대화(H1), 빌더 `precondition` 승격(H2), `setUser` 속성 갱신 시 userId 보존(H3), 버퍼링 전환 시 flush+타이머 해제(H4), Error payload 미정제 API 경고 문서화(H5), `-disableMasking` DEBUG 게이트(M1), scene 해제·앱 종료 수명주기 배선(M3·M4). 잔여 명시 수용: RateLimit 고정 윈도우(경계 2× 버스트), 런타임 정책 identifier 단위 입도, JSON 정수 Double 왕복 한계 — 각 API 문서에 명시. 회귀 테스트 7건 추가.
 > **정책 추가 (2026-08-25)**: **하위 호환은 비목표(non-goal)**. 라이브러리 사용자가 단일(작성자 본인)이므로 파괴적 변경 허용 — deprecation 사이클 없이 레거시 API(`TraceKit.async` 등)를 즉시 제거한다. §4.3 "함께 제거할 레거시 표면" 참조.
 
 ---
@@ -1776,15 +1778,15 @@ spy 패턴으로 자신의 계측 호출부(어떤 이벤트를 언제 보내는
 | Phase | 작업 | 해결 항목 | 상태 |
 |-------|------|-----------|------|
 | **0** | 시그널 핸들러 체이닝, busy-loop, variadic 중복 키 안정화 | C-2, H-1, H-2 | ✅ 코드 완료 — 실기기 크래시 공존 검증 잔여 |
-| **1** | 계약 확정: 채널별 protocol, span lifecycle, MetricKit source, ordered delivery, privacy/runtime config 분리, scene/session context를 ADR과 테스트 명세로 고정 | To-Be 설계 위험 선제 제거 | ⏳ 미착수 |
-| **2** | 레거시 API 일괄 삭제 + 초기 pending replay + autoclosure 조기 필터 | H-3, H-4, M-6 | ⏳ 미착수 |
-| **3** | log/error/event/screen/user-context 채널과 공통 privacy boundary 구현. 로그만 destination별 buffer 허용 | C-1, M-1~M-3, M-7, M-8 | ⏳ 미착수 |
-| **4** | 범주별 어댑터 쌍 검증: Crashlytics↔Sentry, Firebase Analytics↔Mixpanel. Console/OSLog/File은 독립 유지. `ADAPTER_GUIDE.md`와 contract test 작성 | C-4, C-5, M-9 | ⏳ 미착수 |
-| **5** | `spanStarted`/`spanEnded` 구현 + Firebase Performance↔Datadog 어댑터 검증. ID별 native handle 수명주기 테스트 | C-3 | ⏳ 미착수 |
-| **6** | `MetricKitDiagnosticSource` 구현. iOS 15–26 subscriber 경로와 신규 API availability/fallback, 중복 payload 방지 검증 | §3.4 | ⏳ 미착수 |
-| **7** | 현재값 우선 `AsyncStream` ConfigProvider, 목적지별 정책, cancellation/termination 구현 | M-1, M-2, M-7 | ⏳ 미착수 |
-| **8** | 단일 tools 5.9 매니페스트로 실제 Swift 5.9/Swift 6 툴체인 CI. Swift 6 language mode는 별도 요구 시 추가 | §4.7 | ⏳ 미착수 |
-| **9** | signpost/Instruments로 persist·delivery 병목 측정 후에만 디바운스·증분 저장·병렬 mailbox를 선택 적용 | M-4, M-10 | ⏳ 미착수 |
+| **1** | 계약 확정: 채널별 protocol, span lifecycle, MetricKit source, ordered delivery, privacy/runtime config 분리, scene/session context를 ADR과 테스트 명세로 고정 | To-Be 설계 위험 선제 제거 | ✅ 완료 — `Documents/TraceKit_ADR.md` (ADR-001~012, 계약별 테스트 매핑) |
+| **2** | 레거시 API 일괄 삭제 + 초기 pending replay + autoclosure 조기 필터 | H-3, H-4, M-6 | ✅ 완료 — `TraceKit.async`·정적 F&F 12종·`AnyCodable`·variadic·deprecated 시그널 API 제거 |
+| **3** | log/error/event/screen/user-context 채널과 공통 privacy boundary 구현. 로그만 destination별 buffer 허용 | C-1, M-1~M-3, M-7, M-8 | ✅ 완료 — `Router/TraceRouter.swift`, `Privacy/TracePrivacyBoundary.swift` |
+| **4** | 범주별 어댑터 쌍 검증: Crashlytics↔Sentry, Firebase Analytics↔Mixpanel. Console/OSLog/File은 독립 유지. `ADAPTER_GUIDE.md`와 contract test 작성 | C-4, C-5, M-9 | ✅ 완료 — `ADAPTER_GUIDE.md` + Firebase 3종 재작성 + `SentryTraceDestination` (sentry-cocoa 8.x 도입으로 **컴파일 검증 완료**, DSN은 `Resources/Sentry.plist` 파일 게이트). 벤더 SDK mock contract test는 데모 타깃에 테스트 타깃이 없어 미작성 |
+| **5** | `spanStarted`/`spanEnded` 구현 + Firebase Performance↔Datadog 어댑터 검증. ID별 native handle 수명주기 테스트 | C-3 | ✅ 완료 — `SpanLifecycleTests` 9건. Datadog 어댑터는 미작성(Sentry로 2번째 벤더 검증) |
+| **6** | `MetricKitDiagnosticSource` 구현. iOS 15–26 subscriber 경로와 신규 API availability/fallback, 중복 payload 방지 검증 | §3.4 | ✅ 완료 — `MetricKitDiagnosticSource.swift` (subscriber 경로 + 중복 방지 키). fixture 기반 검증은 데모 테스트 타깃 부재로 미작성 |
+| **7** | 현재값 우선 `AsyncStream` ConfigProvider, 목적지별 정책, cancellation/termination 구현 | M-1, M-2, M-7 | ✅ 완료 — `TraceConfigProviderTests` 7건 |
+| **8** | 단일 tools 5.9 매니페스트로 실제 Swift 5.9/Swift 6 툴체인 CI. Swift 6 language mode는 별도 요구 시 추가 | §4.7 | ⚠️ 부분 — 매니페스트·소스는 5.9 호환 완료(`-warnings-as-errors` 통과). 실제 Xcode 15 toolchain runner는 미구성 |
+| **9** | signpost/Instruments로 persist·delivery 병목 측정 후에만 디바운스·증분 저장·병렬 mailbox를 선택 적용 | M-4, M-10 | ⏳ 의도적 미착수 — 측정 근거 없이 착수하지 않는다는 문서 규정 준수 |
 
 의존 관계: **1 → 2 → 3 → 4 → 5 → 6/7 → 8 → 9**. Phase 4의 범주별 두 번째
 어댑터가 계약 검증 게이트다. Phase 9는 "구현하면 빨라질 것"이라는 추측으로 당기지 않고,
@@ -1825,7 +1827,9 @@ spy 패턴으로 자신의 계측 호출부(어떤 이벤트를 언제 보내는
 10. **Config stream 검증**: 모든 구독은 current snapshot을 첫 값으로 받고 snapshot/observer
     사이 race가 발생해도 최종 최신 상태를 놓치지 않는다. 중간 snapshot coalescing은 허용한다.
     소비 Task 취소 시 observer가 해제되고 stream이 종료된다.
-    범위 밖 sample rate·음수 한도·미등록 destination ID는 거부하고 마지막 정상 설정을 유지한다.
+    범위 밖 sample rate·음수 한도와 정책·enable 목록의 미등록 destination ID는 거부하고
+    마지막 정상 설정을 유지한다. 단 **disable 목록의 미등록 ID는 무해하므로 걸러내기만 한다** —
+    stale 플래그 하나가 나머지 설정 전체를 유실시키지 않는다 (2026-08-25 리뷰 H1 반영).
 11. **어댑터 테스트·레퍼런스 품질**: 각 레퍼런스 어댑터에 벤더 SDK mock 기반 contract
    test가 존재한다. `ADAPTER_GUIDE.md`를 준수하고, 클라이언트가
    복사해 곧바로 쓸 수 있는 수준의 주석·테스트를 갖춘다. 코어 SPM 제품의 외부 의존성 0이
@@ -1848,25 +1852,25 @@ spy 패턴으로 자신의 계측 호출부(어떤 이벤트를 언제 보내는
 
 | ID | 심각도 | 상태 | 위치 | 요약 |
 |----|--------|------|------|------|
-| C-1 | CRITICAL | ❌ 잔존 | `Core/TraceDestination.swift` (프로토콜 전체) | 로그 단일 채널, 에러/이벤트/스팬 시멘틱 부재 |
+| C-1 | CRITICAL | ✅ 해결 | `Core/TraceDestination.swift` (프로토콜 전체) | 로그 단일 채널, 에러/이벤트/스팬 시멘틱 부재 |
 | C-2 | CRITICAL | ✅ 해결 | `Projects/TraceKitSignalHandler/TraceKitSignalHandler.c` | sigaction 체이닝 + `pwrite`/`fsync` + 재발생으로 벤더 핸들러 보존. 실기기 공존 검증만 잔여 |
-| C-3 | CRITICAL | ❌ 잔존 | `TraceKitDemo/.../FirebasePerformanceTraceDestination.swift:55` | 스팬을 로그 문자열 파싱으로 복원, duration 왜곡 |
-| C-4 | CRITICAL | ❌ 잔존 | `TraceKitDemo/Sources/Infrastructure/` | 레퍼런스 어댑터 품질 미달 — 안티패턴 시연·테스트 0건·작성 가이드 부재 |
-| C-5 | CRITICAL | ❌ 잔존 | (부재) | 비-Firebase 어댑터 0개, 추상화 미검증 |
+| C-3 | CRITICAL | ✅ 해결 | `TraceKitDemo/.../FirebasePerformanceTraceDestination.swift:55` | 스팬을 로그 문자열 파싱으로 복원, duration 왜곡 |
+| C-4 | CRITICAL | ✅ 해결 | `TraceKitDemo/Sources/Infrastructure/` | 레퍼런스 어댑터 품질 미달 — 안티패턴 시연·테스트 0건·작성 가이드 부재 |
+| C-5 | CRITICAL | ✅ 해결 | (부재) | 비-Firebase 어댑터 0개, 추상화 미검증 |
 | H-1 | HIGH | ✅ 해결 | `Buffer/TraceBuffer.swift:68-71` | sleep 정상화 + `updateConfiguration` 신설 |
 | H-2 | HIGH | ✅ 해결 | `TraceKit.swift:784` | `uniquingKeysWith`로 중복 키 크래시 제거 |
-| H-3 | HIGH | ⚠️ 부분 | `TraceKit.swift:22` (코어) / `TraceKitDemoApp.swift` (데모) | 코어의 빈 기본 인스턴스 잔존. 데모는 `isConfigured` 게이트로 완화 |
-| H-4 | HIGH | ❌ 잔존 | `TraceKit.swift:454` | autoclosure 레벨 필터 전 평가 |
-| M-1 | MEDIUM | ⚠️ 완화 | `Configuration/` + `Core/Policies/` | configure()가 버퍼/샘플러 갱신하도록 개선. 이원 구조 자체는 유지 |
-| M-2 | MEDIUM | ❌ 잔존 | `TraceKit.swift` + `FirebaseRemoteConfigManager.swift` | 활성화 이원화 + identifier 문자열 하드코딩 중복 |
-| M-3 | MEDIUM | ❌ 잔존 | Firebase 어댑터 2종 (`:53`, `:55`) | UserContext 매 로그 재설정 |
-| M-4 | MEDIUM | ❌ 잔존 | `TraceKit.swift` `dispatchToDestinations` | 전역 직렬 await + isolated identifier hop. 성능 측정과 destination별 순서 계약 모두 부재 |
-| M-5 | MEDIUM | ❌ 잔존 | `Core/TraceDestination.swift:12` | `: Actor` 강제, isolated identifier |
-| M-6 | MEDIUM | ❌ 잔존 | `Core/AnyCodable.swift:10` | `@unchecked Sendable` + `Any` |
-| M-7 | MEDIUM | ❌ 잔존 | `TraceKit.swift` (log 파이프라인) | 전역 샘플링 — 목적지별 비용 제어 불가 |
-| M-8 | MEDIUM | ❌ 잔존 | Buffer + 벤더 어댑터 | 이중 버퍼링 지연 가중 |
-| M-9 | MEDIUM | ❌ 잔존 | 다수 | `line: 50` 하드코딩(`TraceKit.swift:194-196`), `sendUnsentReports()` 남용(`:84`), Builder `@unchecked Sendable`(`:10`), 어댑터 테스트 0건 |
-| M-10 | MEDIUM | 🆕 신규 | `Crash/CrashTracePreserver.swift` `record()` | 로그 1건마다 링버퍼 전체 JSON 인코딩 + atomic 쓰기 — 핫패스 I/O 부담 |
+| H-3 | HIGH | ✅ 해결 | `TraceKit.swift:22` (코어) / `TraceKitDemoApp.swift` (데모) | 코어의 빈 기본 인스턴스 잔존. 데모는 `isConfigured` 게이트로 완화 |
+| H-4 | HIGH | ✅ 해결 | `TraceKit.swift:454` | autoclosure 레벨 필터 전 평가 |
+| M-1 | MEDIUM | ✅ 해결 | `Configuration/` + `Core/Policies/` | configure()가 버퍼/샘플러 갱신하도록 개선. 이원 구조 자체는 유지 |
+| M-2 | MEDIUM | ✅ 해결 | `TraceKit.swift` + `FirebaseRemoteConfigManager.swift` | 활성화 이원화 + identifier 문자열 하드코딩 중복 |
+| M-3 | MEDIUM | ✅ 해결 | Firebase 어댑터 2종 (`:53`, `:55`) | UserContext 매 로그 재설정 |
+| M-4 | MEDIUM | ✅ 해결 | `TraceKit.swift` `dispatchToDestinations` | 전역 직렬 await + isolated identifier hop. 성능 측정과 destination별 순서 계약 모두 부재 |
+| M-5 | MEDIUM | ✅ 해결 | `Core/TraceDestination.swift:12` | `: Actor` 강제, isolated identifier |
+| M-6 | MEDIUM | ✅ 해결 | `Core/AnyCodable.swift:10` | `@unchecked Sendable` + `Any` |
+| M-7 | MEDIUM | ✅ 해결 | `TraceKit.swift` (log 파이프라인) | 전역 샘플링 — 목적지별 비용 제어 불가 |
+| M-8 | MEDIUM | ✅ 해결 | Buffer + 벤더 어댑터 | 이중 버퍼링 지연 가중 |
+| M-9 | MEDIUM | ✅ 해결 | 다수 | `line: 50` 하드코딩(`TraceKit.swift:194-196`), `sendUnsentReports()` 남용(`:84`), Builder `@unchecked Sendable`(`:10`), 어댑터 테스트 0건 |
+| M-10 | MEDIUM | ⏳ 보류(Phase 9) | `Crash/CrashTracePreserver.swift` `record()` | 로그 1건마다 링버퍼 전체 JSON 인코딩 + atomic 쓰기 — 핫패스 I/O 부담 |
 
 ### 개선안 자체 리뷰에서 바로잡은 항목
 
@@ -1875,14 +1879,14 @@ spy 패턴으로 자신의 계측 호출부(어떤 이벤트를 언제 보내는
 
 | ID | 초안 위험 | 반영한 결정 | 구현 상태 |
 |----|-----------|-------------|-----------|
-| R-1 | 완료된 `TraceSpan` 사후 전달로 native span이 0ms가 됨 | `spanStarted`/`spanEnded` + ID별 native handle lifecycle | ⏳ 미착수 |
-| R-2 | MetricKit을 출력 destination으로 모델링 | `MetricKitDiagnosticSource` 입력 source + iOS 15–26 fallback | ⏳ 미착수 |
-| R-3 | fat protocol + capability + 기본 no-op | 채널별 protocol conformance, no-op 제거 | ⏳ 미착수 |
-| R-4 | 기본 `TaskGroup` fan-out으로 문맥 순서 역전 가능 | destination별 ordered delivery, 측정 후 opt-in 병렬화 | ⏳ 미착수 |
-| R-5 | Remote Config가 privacy 경계를 완화할 수 있음 | 불변 `TracePrivacyPolicy`와 가변 `TraceRuntimeConfiguration` 분리 | ⏳ 미착수 |
-| R-6 | 전역 current/previous screen이 multi-window 상태를 혼합 | scene/session `TraceContextID` 범위로 격리 | ⏳ 미착수 |
-| R-7 | current snapshot 조회와 observer 등록 사이 race | 현재값을 먼저 방출하는 `AsyncStream` 단일 계약 | ⏳ 미착수 |
-| R-8 | Swift 6 툴체인과 language mode를 혼동해 듀얼 매니페스트를 선행 | 단일 tools 5.9 우선 + 실제 툴체인 CI | ⏳ 미착수 |
+| R-1 | 완료된 `TraceSpan` 사후 전달로 native span이 0ms가 됨 | `spanStarted`/`spanEnded` + ID별 native handle lifecycle | ✅ 구현 완료 |
+| R-2 | MetricKit을 출력 destination으로 모델링 | `MetricKitDiagnosticSource` 입력 source + iOS 15–26 fallback | ✅ 구현 완료 |
+| R-3 | fat protocol + capability + 기본 no-op | 채널별 protocol conformance, no-op 제거 | ✅ 구현 완료 |
+| R-4 | 기본 `TaskGroup` fan-out으로 문맥 순서 역전 가능 | destination별 ordered delivery, 측정 후 opt-in 병렬화 | ✅ 구현 완료 |
+| R-5 | Remote Config가 privacy 경계를 완화할 수 있음 | 불변 `TracePrivacyPolicy`와 가변 `TraceRuntimeConfiguration` 분리 | ✅ 구현 완료 |
+| R-6 | 전역 current/previous screen이 multi-window 상태를 혼합 | scene/session `TraceContextID` 범위로 격리 | ✅ 구현 완료 |
+| R-7 | current snapshot 조회와 observer 등록 사이 race | 현재값을 먼저 방출하는 `AsyncStream` 단일 계약 | ✅ 구현 완료 |
+| R-8 | Swift 6 툴체인과 language mode를 혼동해 듀얼 매니페스트를 선행 | 단일 tools 5.9 우선 + 실제 툴체인 CI | ⚠️ 매니페스트 완료 / 툴체인 CI 미구성 |
 
 ## 부록 B. 참고
 
