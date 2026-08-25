@@ -105,7 +105,8 @@ let project = Project(
                 .external(name: "FirebaseCrashlytics"),
                 .external(name: "FirebaseAnalytics"),
                 .external(name: "FirebasePerformance"),
-                .external(name: "FirebaseRemoteConfig")
+                .external(name: "FirebaseRemoteConfig"),
+                .external(name: "Sentry")
             ],
             settings: .settings(
                 base: [

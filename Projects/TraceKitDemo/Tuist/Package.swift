@@ -25,6 +25,10 @@ let package = Package(
         .package(
             url: "https://github.com/firebase/firebase-ios-sdk",
             from: "11.0.0"
+        ),
+        .package(
+            url: "https://github.com/getsentry/sentry-cocoa",
+            from: "8.0.0"
         )
     ]
 )

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- sentry.io → 프로젝트 생성 → Client Keys(DSN)에서 발급.
+	     이 파일을 Sentry.plist로 복사하고 실제 DSN을 넣는다.
+	     Sentry.plist는 gitignore 대상 — 커밋되지 않는다.
+	     파일이 없으면 Sentry 슬롯은 자동 비활성 (GoogleService-Info와 같은 패턴). -->
+	<key>DSN</key>
+	<string>https://examplePublicKey@o0.ingest.sentry.io/0</string>
+</dict>
+</plist>
