@@ -277,11 +277,18 @@ struct TraceKitIntegrationTests {
 
         #expect(await preserver.count == 1)
 
-        let recovered = try await preserver.recover()
+        preserver.persistSync()
+        await preserver.cleanup()
+
+        let recoveryPreserver = CrashTracePreserver(
+            preserveCount: 10,
+            storageURL: tempURL
+        )
+        let recovered = try await recoveryPreserver.recover()
         #expect(recovered?.count == 1)
         #expect(recovered?.first?.message == "builder wired preserver")
 
-        await preserver.cleanup()
+        await recoveryPreserver.cleanup()
         try? FileManager.default.removeItem(at: tempURL)
         try? FileManager.default.removeItem(
             at: tempURL.deletingPathExtension().appendingPathExtension("mmap")

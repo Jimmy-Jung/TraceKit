@@ -155,7 +155,9 @@ public actor CrashTracePreserver {
         ringBuffer.append(message)
 
         // 최근 로그를 즉시 스냅샷으로 남겨야 다음 실행에서 실제 복구가 가능하다.
-        try? persist()
+        if !hasCrashData() {
+            try? persist()
+        }
     }
 
     /// 현재 버퍼를 파일에 저장 (크래시 전 호출)
@@ -169,18 +171,17 @@ public actor CrashTracePreserver {
 
     /// 저장된 로그 복구 (앱 시작 시 호출)
     public func recover() throws -> [TraceMessage]? {
-        // 먼저 mmap 크래시 데이터 확인
-        if hasCrashData() {
-            print("⚠️ Crash detected via mmap")
-            clearMmapData()
-            // mmap에는 최소 정보만 있으므로 일반 파일도 확인
-        }
+        guard hasCrashData() else { return nil }
+
+        // 복구 시도를 먼저 소비해 같은 크래시를 중복 보고하지 않는다.
+        clearMmapData()
 
         guard fm.fileExists(atPath: storageURL.path) else {
             return nil
         }
 
         let data = try Data(contentsOf: storageURL)
+        try? fm.removeItem(at: storageURL)
         let messages = try decoder.decode([TraceMessage].self, from: data)
 
         return messages.isEmpty ? nil : messages
