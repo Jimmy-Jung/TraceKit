@@ -51,23 +51,26 @@ public struct LaunchArgumentParser: Sendable {
 
     /// Launch Argument 파싱
     /// - Parameter arguments: 인자 배열 (기본: ProcessInfo.processInfo.arguments)
+    /// - Parameter base: 인자에 없는 값을 유지할 기본 설정
     /// - Returns: 파싱된 설정 (없으면 nil)
     public static func parse(
-        from arguments: [String] = ProcessInfo.processInfo.arguments
+        from arguments: [String] = ProcessInfo.processInfo.arguments,
+        base: TraceKitConfiguration = .default
     ) -> TraceKitConfiguration? {
         var hasAnyArgument = false
 
-        var minLevel: TraceLevel = .verbose
-        var enabledCategories: Set<String>? = nil
-        var disabledDestinations: Set<String> = []
-        var isSanitizingEnabled = true
-        var sampleRate = 1.0
-        var bufferSize = 100
-        var flushInterval: TimeInterval = 5.0
+        var minLevel = base.minLevel
+        var enabledCategories = base.enabledCategories
+        var disabledDestinations = base.disabledDestinations
+        var isSanitizingEnabled = base.isSanitizingEnabled
+        var sampleRate = base.sampleRate
+        var bufferSize = base.bufferSize
+        var flushInterval = base.flushInterval
 
         // 인자 인덱스 맵 생성
         let argMap = Dictionary(
-            uniqueKeysWithValues: arguments.enumerated().map { ($1, $0) }
+            arguments.enumerated().map { ($1, $0) },
+            uniquingKeysWith: { _, lastIndex in lastIndex }
         )
 
         // -logLevel <LEVEL>
@@ -161,8 +164,9 @@ public struct LaunchArgumentParser: Sendable {
         _ destination: DestinationId,
         in arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> Bool? {
-        let enableKey = "-enable\(destination.rawValue.capitalized)"
-        let disableKey = "-disable\(destination.rawValue.capitalized)"
+        let argumentName = destination == .oslog ? "OSLog" : destination.rawValue.capitalized
+        let enableKey = "-enable\(argumentName)"
+        let disableKey = "-disable\(argumentName)"
 
         if arguments.contains(disableKey) {
             return false

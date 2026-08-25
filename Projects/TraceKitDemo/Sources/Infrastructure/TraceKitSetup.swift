@@ -26,6 +26,9 @@ enum TraceKitSetup {
     private(set) static var isFirebaseConfigured: Bool = false
 
     @MainActor
+    private(set) static var recoveredCrashLogs: [TraceMessage] = []
+
+    @MainActor
     private static var cachedRemoteConfigManager: FirebaseRemoteConfigManager?
 
     @MainActor
@@ -113,6 +116,7 @@ enum TraceKitSetup {
     private static func checkPreviousCrash() async {
         do {
             if let logs = try await crashPreserver.recover() {
+                recoveredCrashLogs = logs
                 print("⚠️ [CrashTracePreserver] 이전 크래시 감지: \(logs.count)개 로그 복구됨")
 
                 for log in logs.prefix(5) {
@@ -126,6 +130,11 @@ enum TraceKitSetup {
         } catch {
             print("⚠️ [CrashTracePreserver] 크래시 로그 복구 실패: \(error)")
         }
+    }
+
+    @MainActor
+    static func clearRecoveredCrashLogs() {
+        recoveredCrashLogs = []
     }
 
     @MainActor

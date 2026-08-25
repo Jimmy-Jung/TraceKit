@@ -191,6 +191,9 @@ extension TraceKit {
     /// 테스트용 helper - convertToMetadata를 공개
     nonisolated static func convertToMetadata(_ metadata: [(String, Any)]) -> [String: AnyCodable]? {
         guard !metadata.isEmpty else { return nil }
-        return Dictionary(uniqueKeysWithValues: metadata.map { ($0, AnyCodable($1)) })
+        return Dictionary(
+            metadata.map { ($0, AnyCodable($1)) },
+            uniquingKeysWith: { _, lastValue in lastValue }
+        )
     }
 }

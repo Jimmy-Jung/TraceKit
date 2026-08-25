@@ -6,6 +6,9 @@
 import Foundation
 import Testing
 @testable import TraceKit
+#if os(macOS)
+import Darwin
+#endif
 
 // MARK: - CrashTracePreserver Tests
 
@@ -91,27 +94,25 @@ struct CrashTracePreserverTests {
 
     // MARK: - Persist & Recover Tests
 
-    @Test("저장 및 복구")
-    func persistAndRecover() async throws {
-        // Given
+    @Test("크래시 마커가 없는 정상 종료 스냅샷은 복구하지 않음")
+    func normalSnapshotWithoutCrashMarkerIsNotRecovered() async throws {
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("test_crash_logs_\(UUID().uuidString).json")
-        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        let writer = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
 
-        await preserver.record(createTestMessage(level: .error, message: "Critical error"))
-        await preserver.record(createTestMessage(level: .fatal, message: "Fatal crash"))
+        await writer.record(createTestMessage(level: .error, message: "Normal log"))
+        await writer.cleanup()
 
-        // When
-        try await preserver.persist()
-        let recovered = try await preserver.recover()
+        let reader = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        let recovered = try await reader.recover()
 
-        // Then
-        #expect(recovered != nil)
-        #expect(recovered?.count == 2)
-        #expect(recovered?[0].message == "Critical error")
+        #expect(recovered == nil)
 
-        // Cleanup
+        await reader.cleanup()
         try? FileManager.default.removeItem(at: tempURL)
+        try? FileManager.default.removeItem(
+            at: tempURL.deletingPathExtension().appendingPathExtension("mmap")
+        )
     }
 
     // MARK: - Clear Tests
@@ -235,36 +236,52 @@ struct CrashTracePreserverTests {
         try? FileManager.default.removeItem(at: mmapURL)
     }
 
-    @Test("recover는 mmap 크래시 데이터 확인")
-    func recoverChecksMmapCrashData() async throws {
-        // Given
+    @Test("크래시 마커가 있는 스냅샷은 한 번만 복구함")
+    func recoversMarkedSnapshotExactlyOnce() async throws {
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("test_crash_recover_\(UUID().uuidString).json")
-        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        let writer = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
 
-        await preserver.record(createTestMessage(level: .fatal, message: "Fatal error"))
-        try await preserver.persist()
+        await writer.record(createTestMessage(level: .fatal, message: "Fatal error"))
+        writer.persistSync()
+        await writer.cleanup()
 
-        // 크래시 시뮬레이션
-        preserver.persistSync()
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        let reader = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        let firstRecovery = try await reader.recover()
+        let secondRecovery = try await reader.recover()
 
-        // When
-        let recovered = try await preserver.recover()
+        #expect(firstRecovery?.map(\.message) == ["Fatal error"])
+        #expect(secondRecovery == nil)
+        #expect(!reader.hasCrashData())
+        #expect(!FileManager.default.fileExists(atPath: tempURL.path))
 
-        // Then
-        #expect(recovered != nil)
-        #expect(recovered?.count == 1)
-
-        // mmap이 클리어되었는지 확인
-        let hasCrash = preserver.hasCrashData()
-        #expect(!hasCrash)
-
-        // Cleanup
-        await preserver.cleanup()
+        await reader.cleanup()
         try? FileManager.default.removeItem(at: tempURL)
         let mmapURL = tempURL.deletingPathExtension().appendingPathExtension("mmap")
         try? FileManager.default.removeItem(at: mmapURL)
+    }
+
+    @Test("복구 전 시작 로그가 이전 크래시 스냅샷을 덮어쓰지 않음")
+    func pendingCrashSnapshotIsNotOverwrittenBeforeRecovery() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_pending_crash_\(UUID().uuidString).json")
+        let writer = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        await writer.record(createTestMessage(level: .fatal, message: "Crash log"))
+        writer.persistSync()
+        await writer.cleanup()
+
+        let reader = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+        await reader.record(createTestMessage(level: .info, message: "Startup log"))
+        let recovered = try await reader.recover()
+
+        #expect(recovered?.map(\.message) == ["Crash log"])
+        #expect(await reader.currentLogs().map(\.message) == ["Startup log"])
+
+        await reader.cleanup()
+        try? FileManager.default.removeItem(at: tempURL)
+        try? FileManager.default.removeItem(
+            at: tempURL.deletingPathExtension().appendingPathExtension("mmap")
+        )
     }
 
     @Test("cleanup은 mmap 리소스 정리")
@@ -344,6 +361,75 @@ struct CrashTracePreserverTests {
         let mmapURL = tempURL.deletingPathExtension().appendingPathExtension("mmap")
         try? FileManager.default.removeItem(at: mmapURL)
     }
+
+    @Test("cleanup과 persistSync 동시 호출 스레드 안전성")
+    func concurrentCleanupAndPersistSyncAreThreadSafe() async {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_concurrent_cleanup_\(UUID().uuidString).json")
+        let preserver = CrashTracePreserver(preserveCount: 10, storageURL: tempURL)
+
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0 ..< 20 {
+                group.addTask {
+                    preserver.persistSync()
+                }
+            }
+            group.addTask {
+                await preserver.cleanup()
+            }
+        }
+
+        #expect(!preserver.hasCrashData())
+
+        try? FileManager.default.removeItem(at: tempURL)
+        let mmapURL = tempURL.deletingPathExtension().appendingPathExtension("mmap")
+        try? FileManager.default.removeItem(at: mmapURL)
+    }
+
+    #if os(macOS)
+    @Test("signal handler는 마커 기록 후 원 signal로 종료")
+    func signalHandlerPreservesNativeTermination() throws {
+        let markerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_signal_handler_\(UUID().uuidString).mmap")
+        let previousHandlerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_previous_signal_handler_\(UUID().uuidString).marker")
+        _ = FileManager.default.createFile(atPath: markerURL.path, contents: Data(count: 64))
+        _ = FileManager.default.createFile(atPath: previousHandlerURL.path, contents: Data(count: 64))
+        defer {
+            try? FileManager.default.removeItem(at: markerURL)
+            try? FileManager.default.removeItem(at: previousHandlerURL)
+        }
+
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let buildFiles = FileManager.default.enumerator(
+            at: packageRoot.appendingPathComponent(".build"),
+            includingPropertiesForKeys: [.isExecutableKey]
+        )
+        let helperURL = try #require(
+            buildFiles?.compactMap { $0 as? URL }.first {
+                $0.lastPathComponent == "TraceKitSignalHandlerTestHelper"
+                    && (try? $0.resourceValues(forKeys: [.isExecutableKey]).isExecutable) == true
+            }
+        )
+        let process = Process()
+        process.executableURL = helperURL
+        process.arguments = [markerURL.path, previousHandlerURL.path]
+        try process.run()
+        process.waitUntilExit()
+
+        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(process.terminationStatus == SIGABRT)
+
+        let marker = try Data(contentsOf: markerURL)
+        #expect(String(decoding: marker.prefix(6), as: UTF8.self) == "CRASH\n")
+        let previousMarker = try Data(contentsOf: previousHandlerURL)
+        #expect(String(decoding: previousMarker.prefix(9), as: UTF8.self) == "PREVIOUS\n")
+    }
+    #endif
 
     // MARK: - Helper
 

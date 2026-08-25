@@ -65,6 +65,8 @@ public final class TraceKit {
 
     public init(configuration: TraceKitConfiguration = .default) {
         self.configuration = configuration
+        sampler = TraceSampler(policy: SamplingPolicy(defaultRate: configuration.sampleRate))
+        sanitizer = configuration.isSanitizingEnabled ? DefaultTraceSanitizer() : nil
         tracer = PerformanceTracer()
     }
 
@@ -78,41 +80,45 @@ public final class TraceKit {
     /// - 프로덕션 환경에서 로그 레벨 조정
     ///
     /// - Parameter newConfiguration: 적용할 새로운 설정
-    public func configure(_ newConfiguration: TraceKitConfiguration) {
+    public func configure(_ newConfiguration: TraceKitConfiguration) async {
         let oldConfiguration = configuration
         configuration = newConfiguration
 
-        // 샘플러 업데이트 (새 샘플링 비율로 재생성)
-        if sampler != nil {
-            let newPolicy = SamplingPolicy(defaultRate: newConfiguration.sampleRate)
-            sampler = TraceSampler(policy: newPolicy)
+        if newConfiguration.isSanitizingEnabled, sanitizer == nil {
+            sanitizer = DefaultTraceSanitizer()
         }
 
+        // 기존 level/category 규칙은 유지하고 기본 비율만 갱신
+        let currentSamplingPolicy = sampler?.policy
+        let newSamplingPolicy = SamplingPolicy(
+            defaultRate: newConfiguration.sampleRate,
+            ratesByLevel: currentSamplingPolicy?.ratesByLevel ?? [:],
+            ratesByCategory: currentSamplingPolicy?.ratesByCategory ?? [:],
+            alwaysIncludeLevels: currentSamplingPolicy?.alwaysIncludeLevels ?? [.error, .fatal]
+        )
+        sampler = TraceSampler(policy: newSamplingPolicy)
+
         // 버퍼 정책 업데이트
-        if let buffer = buffer {
-            Task {
-                await buffer.stopAutoFlush()
-                await buffer.startAutoFlush { [weak self] messages in
-                    await self?.dispatchToDestinations(messages)
-                }
-            }
+        if let buffer {
+            await buffer.updateConfiguration(
+                maxSize: newConfiguration.bufferSize,
+                flushInterval: newConfiguration.flushInterval
+            )
         }
 
         // 설정 변경 로깅
-        Task { @TraceKitActor in
-            await self.info(
-                "TraceKit 설정 업데이트 완료",
-                category: "Configuration",
-                metadata: [
-                    "old_min_level": AnyCodable(oldConfiguration.minLevel.name),
-                    "new_min_level": AnyCodable(newConfiguration.minLevel.name),
-                    "old_sample_rate": AnyCodable(oldConfiguration.sampleRate),
-                    "new_sample_rate": AnyCodable(newConfiguration.sampleRate),
-                    "old_sanitizer": AnyCodable(oldConfiguration.isSanitizingEnabled),
-                    "new_sanitizer": AnyCodable(newConfiguration.isSanitizingEnabled),
-                ]
-            )
-        }
+        await info(
+            "TraceKit 설정 업데이트 완료",
+            category: "Configuration",
+            metadata: [
+                "old_min_level": AnyCodable(oldConfiguration.minLevel.name),
+                "new_min_level": AnyCodable(newConfiguration.minLevel.name),
+                "old_sample_rate": AnyCodable(oldConfiguration.sampleRate),
+                "new_sample_rate": AnyCodable(newConfiguration.sampleRate),
+                "old_sanitizer": AnyCodable(oldConfiguration.isSanitizingEnabled),
+                "new_sanitizer": AnyCodable(newConfiguration.isSanitizingEnabled),
+            ]
+        )
     }
 
     /// Destination 추가
@@ -142,14 +148,11 @@ public final class TraceKit {
     }
 
     /// 버퍼 설정
-    public func setBuffer(_ buffer: TraceBuffer) {
-        self.buffer = buffer
-
-        Task {
-            await buffer.startAutoFlush { [weak self] messages in
-                await self?.dispatchToDestinations(messages)
-            }
+    public func setBuffer(_ buffer: TraceBuffer) async {
+        await buffer.startAutoFlush { [weak self] messages in
+            await self?.dispatchToDestinations(messages)
         }
+        self.buffer = buffer
     }
 
     /// 샘플러 설정
@@ -776,6 +779,9 @@ public extension TraceKit {
     /// Variadic tuples를 [String: AnyCodable]로 변환
     nonisolated private static func convertToMetadata(_ metadata: [(String, Any)]) -> [String: AnyCodable]? {
         guard !metadata.isEmpty else { return nil }
-        return Dictionary(uniqueKeysWithValues: metadata.map { ($0, AnyCodable($1)) })
+        return Dictionary(
+            metadata.map { ($0, AnyCodable($1)) },
+            uniquingKeysWith: { _, lastValue in lastValue }
+        )
     }
 }

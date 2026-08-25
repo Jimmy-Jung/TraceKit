@@ -263,6 +263,44 @@ struct LaunchArgumentParserTests {
         #expect(config?.isSanitizingEnabled == false)
     }
 
+    @Test("지정하지 않은 launch 설정은 base 값을 유지")
+    func unspecifiedArgumentsPreserveBaseConfiguration() {
+        let base = TraceKitConfiguration(
+            minLevel: .info,
+            isSanitizingEnabled: true,
+            sampleRate: 0.2,
+            bufferSize: 25,
+            flushInterval: 12
+        )
+
+        let config = LaunchArgumentParser.parse(
+            from: ["app", "-disableConsole"],
+            base: base
+        )
+
+        #expect(config?.minLevel == .info)
+        #expect(config?.isSanitizingEnabled == true)
+        #expect(config?.sampleRate == 0.2)
+        #expect(config?.bufferSize == 25)
+        #expect(config?.flushInterval == 12)
+    }
+
+    @Test("중복 설정 인자는 마지막 값을 사용")
+    func duplicateArgumentsUseLastValue() {
+        let config = LaunchArgumentParser.parse(
+            from: [
+                "app",
+                "-logLevel", "INFO",
+                "-logLevel", "ERROR",
+                "-bufferSize", "10",
+                "-bufferSize", "20",
+            ]
+        )
+
+        #expect(config?.minLevel == .error)
+        #expect(config?.bufferSize == 20)
+    }
+
     // MARK: - isDestinationEnabled Tests
 
     @Test("isDestinationEnabled 체크")
@@ -275,6 +313,16 @@ struct LaunchArgumentParserTests {
 
         // Then
         #expect(isEnabled == false)
+    }
+
+    @Test("OSLog enable 인자 이름 인식")
+    func osLogEnableArgumentUsesCanonicalCapitalization() {
+        let isEnabled = LaunchArgumentParser.isDestinationEnabled(
+            .oslog,
+            in: ["app", "-enableOSLog"]
+        )
+
+        #expect(isEnabled == true)
     }
 
     @Test("플래그 없으면 nil 반환")

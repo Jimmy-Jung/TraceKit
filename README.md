@@ -10,7 +10,7 @@ Swift 기반의 유연하고 확장 가능한 멀티플랫폼 로깅 프레임�
 ## 주요 기능
 
 - 다중 출력 대상 지원 (Console, OSLog, File)
-- Firebase 4대 서비스 통합 (Analytics, Crashlytics, Performance, Remote Config)
+- iOS 데모 앱의 Firebase 연동 예제 (Analytics, Crashlytics, Performance, Remote Config)
 - **✨ Variadic Parameters Metadata API** (v1.2.1+, AnyCodable 래핑 불필요)
 - Actor 기반 스레드 안전성
 - 빌더 패턴을 통한 쉬운 구성
@@ -18,7 +18,7 @@ Swift 기반의 유연하고 확장 가능한 멀티플랫폼 로깅 프레임�
 - 민감정보 자동 마스킹
 - 로그 샘플링 및 버퍼링
 - 성능 추적 (Performance Tracing)
-- **크래시 로그 보존** (mmap 기반)
+- **크래시 로그 보존** (JSON 스냅샷 + fatal signal marker)
 - Launch Argument를 통한 런타임 설정
 - Swift 6.0 / iOS 15.0+
 
@@ -105,16 +105,16 @@ let prodLogger = await TraceKitBuilder.production().buildAsShared()
 - `OSTraceDestination` - Apple os.log 시스템
 - `FileTraceDestination` - 파일 저장
 
-### Firebase 통합 (데모 앱 포함)
+### Firebase 연동 예제 (iOS 데모 앱)
 
-TraceKitDemo에서 Firebase 4대 서비스와의 통합 구현을 제공합니다:
+Core 패키지는 Firebase에 의존하지 않습니다. `TraceKitDemo`에 다음 iOS 전용 연동 예제가 포함됩니다:
 
 - `FirebaseAnalyticsTraceDestination` - Analytics 이벤트 전송
 - `FirebaseCrashlyticsTraceDestination` - Crashlytics 연동
 - `FirebasePerformanceTraceDestination` - Performance 모니터링
 - `FirebaseRemoteConfigManager` - 원격 설정 관리
 
-자세한 사용법은 [Firebase 통합 가이드](./Projects/TraceKitDemo/FIREBASE_MODULES_GUIDE.md)를 참고하세요.
+자세한 사용법은 [외부 연동 가이드](./Documents/05-외부-연동.md)를 참고하세요.
 
 ## 고급 기능
 
@@ -184,10 +184,12 @@ await TraceKit.async.info("카드번호: 1234-5678-9012-3456")
 ### 크래시 로그 보존
 
 ```swift
-// 크래시 직전 로그를 자동 보존
-let logger = await TraceKitBuilder()
-    .withCrashPreservation(count: 50)
+// 크래시 직전 로그를 보존하고 fatal signal handler 설치
+let crashPreserver = CrashTracePreserver(preserveCount: 50)
+_ = await TraceKitBuilder()
+    .withCrashPreserver(crashPreserver)
     .buildAsShared()
+await crashPreserver.installSignalHandlers()
 
 // 앱 재시작 시 복구
 if let crashLogs = await TraceKit.async.recoverCrashLogs() {
@@ -210,6 +212,8 @@ await TraceKit.async.configure(newConfig)
 ```
 
 ### Firebase Remote Config 연동
+
+다음 예제는 `TraceKitDemo` target 내부 구현을 사용하는 코드입니다. Core `TraceKit` 제품에는 Firebase 타입이 포함되지 않습니다.
 
 ```swift
 // Firebase Console에서 원격으로 설정 제어
@@ -244,9 +248,9 @@ Xcode에서 다음 launch argument로 로거를 제어할 수 있습니다:
 1. Xcode에서 File > Add Package Dependencies...
 2. 다음 URL 입력:
 ```
-https://github.com/megastudymobile/ms-tracekit-ios
+https://github.com/Jimmy-Jung/TraceKit.git
 ```
-3. 버전 규칙 선택 (예: "Up to Next Major Version" - 1.2.0)
+3. 버전 규칙 선택 (예: "Up to Next Major Version" - 1.3.0)
 4. 필요한 패키지 선택:
    - `TraceKit` - 코어 로깅 프레임워크 (필수)
 
@@ -255,7 +259,7 @@ https://github.com/megastudymobile/ms-tracekit-ios
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/megastudymobile/ms-tracekit-ios", from: "1.2.0")
+    .package(url: "https://github.com/Jimmy-Jung/TraceKit.git", from: "1.3.0")
 ],
 targets: [
     .target(
@@ -272,7 +276,7 @@ targets: [
 ```swift
 // Package.swift (Tuist 의존성)
 dependencies: [
-    .package(url: "https://github.com/megastudymobile/ms-tracekit-ios", from: "1.2.0")
+    .package(url: "https://github.com/Jimmy-Jung/TraceKit.git", from: "1.3.0")
 ]
 
 // Project.swift
@@ -301,9 +305,9 @@ let project = Project(
 - [런타임 설정](./Documents/06-런타임-설정.md)
 - [데모 앱](./Documents/07-데모-앱.md)
 
-### Firebase 통합
+### Firebase 연동 예제
 
-- [Firebase 통합 모듈 가이드](./Projects/TraceKitDemo/FIREBASE_MODULES_GUIDE.md)
+- [외부 연동 가이드](./Documents/05-외부-연동.md)
   - Analytics, Crashlytics, Performance, Remote Config 연동
   - 실시간 모니터링 및 원격 설정 관리
   - 데모 앱에서 실제 구현 예제 확인
@@ -320,17 +324,23 @@ let project = Project(
 
 ## 플랫폼별 특징
 
-| 플랫폼 | Console | OSLog | File | 외부 연동 | 특이사항 |
-|--------|---------|-------|------|----------|---------|
-| iOS | ✅ | ✅ | ✅ | ✅ | 전체 기능 지원 |
-| macOS | ✅ | ✅ | ✅ | ✅ | ~/Library/Logs에 저장 |
-| tvOS | ✅ | ✅ | ✅ | ✅ | 전체 기능 지원 |
-| watchOS | ✅ | ✅ | ⚠️ | ✅ | 제한된 저장 공간 |
-| visionOS | ✅ | ✅ | ✅ | ✅ | 전체 기능 지원 |
+| 플랫폼 | Core 패키지 | 기본 파일 경로 | Firebase 데모 |
+|--------|-------------|----------------|---------------|
+| iOS | ✅ | `Library/Caches/Logs` | ✅ |
+| macOS | ✅ | `Library/Logs/<Bundle ID>` | - |
+| tvOS | ✅ | `Library/Caches/Logs` | - |
+| watchOS | ✅ | `Documents/Logs` | - |
+| visionOS | ✅ | `Library/Caches/Logs` | - |
 
 ⚠️ watchOS는 저장 공간이 제한적이므로 파일 로그 사용 시 retentionPolicy 설정 권장
 
 ## 버전 히스토리
+
+### 1.3.0 (2026-03-29)
+
+- 런타임 설정을 샘플링·버퍼 정책에 연결
+- TraceKitDemo 초기화와 크래시 복구 흐름 정리
+- Firebase Performance·Remote Config 데모 흐름 개선
 
 ### 1.2.1 (2026-02-04)
 
@@ -378,7 +388,7 @@ TraceKit.info(
 - 외부 연동 모듈 아키텍처 개선
 
 **문서**
-- [Firebase 통합 모듈 가이드](./Projects/TraceKitDemo/FIREBASE_MODULES_GUIDE.md) 추가
+- [외부 연동 가이드](./Documents/05-외부-연동.md) 추가
 - 데모 앱 README 업데이트
 
 ### 1.1.0
@@ -511,4 +521,3 @@ struct MyVisionApp: App {
     }
 }
 ```
-

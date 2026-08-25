@@ -35,7 +35,12 @@ let project = Project(
                 ]
             ),
             sources: ["Sources/**"],
-            resources: ["Resources/**"],
+            resources: [
+                .glob(
+                    pattern: "Resources/**",
+                    excluding: ["Resources/TraceKitDemo.entitlements"]
+                )
+            ],
             entitlements: "Resources/TraceKitDemo.entitlements",
             scripts: [
                 .post(

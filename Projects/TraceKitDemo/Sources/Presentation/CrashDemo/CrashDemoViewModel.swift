@@ -38,25 +38,17 @@ final class CrashDemoViewModel: ObservableObject {
 
     /// 이전 크래시 확인
     func checkPreviousCrash() async {
-        do {
-            // mmap 크래시 마커 확인
-            crashMarkerDetected = preserver.hasCrashData()
+        crashMarkerDetected = preserver.hasCrashData()
 
-            // 저장된 로그 복구
-            if let logs = try await preserver.recover() {
-                recoveredLogs = logs
-                hasPreviousCrash = true
-                statusMessage = "✅ 이전 크래시 감지: \(logs.count)개 로그 복구됨"
-
-                // 로그 내용 출력
-                await TraceKit.async.warning("이전 크래시 복구: \(logs.count)개 로그", category: "Crash")
-            } else {
-                hasPreviousCrash = false
-                statusMessage = "ℹ️ 이전 크래시 없음"
-            }
-        } catch {
-            statusMessage = "⚠️ 복구 실패: \(error.localizedDescription)"
-            await TraceKit.async.error("크래시 로그 복구 실패: \(error)", category: "Crash")
+        let logs = TraceKitSetup.recoveredCrashLogs
+        if !logs.isEmpty {
+            recoveredLogs = logs
+            hasPreviousCrash = true
+            statusMessage = "✅ 이전 크래시 감지: \(logs.count)개 로그 복구됨"
+            await TraceKit.async.warning("이전 크래시 복구: \(logs.count)개 로그", category: "Crash")
+        } else {
+            hasPreviousCrash = false
+            statusMessage = "ℹ️ 이전 크래시 없음"
         }
     }
 
@@ -253,6 +245,7 @@ final class CrashDemoViewModel: ObservableObject {
             recordedLogsCount = 0
             recoveredLogs = []
             hasPreviousCrash = false
+            TraceKitSetup.clearRecoveredCrashLogs()
             statusMessage = "🗑️ 로그 클리어 완료"
 
             await TraceKit.async.info("로그 클리어됨", category: "Crash")
@@ -273,7 +266,9 @@ final class CrashDemoViewModel: ObservableObject {
         recordedLogsCount = await preserver.count
         crashMarkerDetected = preserver.hasCrashData()
 
-        if crashMarkerDetected {
+        if hasPreviousCrash {
+            statusMessage = "✅ 이전 크래시 감지: \(recoveredLogs.count)개 로그 복구됨"
+        } else if crashMarkerDetected {
             statusMessage = "⚠️ 크래시 마커 감지됨!"
         } else if recordedLogsCount > 0 {
             statusMessage = "📝 \(recordedLogsCount)개 로그 기록됨"

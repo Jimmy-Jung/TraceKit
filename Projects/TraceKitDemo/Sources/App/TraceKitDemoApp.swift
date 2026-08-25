@@ -8,17 +8,25 @@ import TraceKit
 
 @main
 struct TraceKitDemoApp: App {
-    init() {
-        Task {
-            await TraceKitSetup.configure()
-            await TraceKit.async.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
-        }
-    }
+    @State private var isConfigured = false
 
     var body: some Scene {
         WindowGroup {
-            MainTabView()
+            Group {
+                if isConfigured {
+                    MainTabView()
+                } else {
+                    ProgressView("TraceKit 초기화 중...")
+                }
+            }
                 .preferredColorScheme(.dark)
+                .task {
+                    guard !isConfigured else { return }
+
+                    await TraceKitSetup.configure()
+                    await TraceKit.async.info("TraceKitDemo 앱이 시작되었습니다", category: "App")
+                    isConfigured = true
+                }
         }
     }
 }

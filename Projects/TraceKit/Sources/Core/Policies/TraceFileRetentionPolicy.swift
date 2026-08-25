@@ -34,10 +34,10 @@ public struct TraceFileRetentionPolicy: Sendable, Equatable {
         fileExtension: String = "log",
         dateFormat: String = "yyyy-MM-dd"
     ) {
-        self.retentionDays = retentionDays
-        self.maxTotalSize = maxTotalSize
-        self.maxFileSize = maxFileSize
-        self.cleanupInterval = cleanupInterval
+        self.retentionDays = max(0, retentionDays)
+        self.maxTotalSize = maxTotalSize.map { max(0, $0) }
+        self.maxFileSize = max(0, maxFileSize)
+        self.cleanupInterval = cleanupInterval.isFinite ? max(0, cleanupInterval) : 0
         self.fileExtension = fileExtension
         self.dateFormat = dateFormat
     }

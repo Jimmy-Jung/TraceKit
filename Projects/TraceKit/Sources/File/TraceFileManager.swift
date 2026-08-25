@@ -29,6 +29,9 @@ public actor TraceFileManager {
     /// 자동 정리 태스크
     private var cleanupTask: Task<Void, Never>?
 
+    /// 자동 정리 시작 여부
+    private var isAutoCleanupStarted = false
+
     /// 파일 매니저
     private let fm = FileManager.default
 
@@ -71,11 +74,11 @@ public actor TraceFileManager {
 
     /// 로그 내용 추가
     public func append(_ content: String) throws {
-        let fileURL = try getOrCreateCurrentLogFile()
-
         guard let data = content.data(using: .utf8) else {
             throw LogFileError.encodingFailed
         }
+
+        let fileURL = try getOrCreateCurrentLogFile(incomingByteCount: data.count)
 
         if fileHandle == nil {
             fileHandle = try FileHandle(forWritingTo: fileURL)
@@ -107,6 +110,7 @@ public actor TraceFileManager {
     /// 보관 기간 지난 파일 정리
     public func cleanup() throws {
         let files = try allLogFiles()
+        let currentFileURL = currentLogFileURL?.standardizedFileURL
         let cutoffDate = Calendar.current.date(
             byAdding: .day,
             value: -retentionPolicy.retentionDays,
@@ -122,7 +126,8 @@ public actor TraceFileManager {
             let fileSize = attributes[.size] as? Int ?? 0
 
             // 보관 기간 초과
-            if creationDate < cutoffDate {
+            if creationDate < cutoffDate,
+               file.standardizedFileURL != currentFileURL {
                 filesToDelete.append(file)
                 continue
             }
@@ -141,7 +146,8 @@ public actor TraceFileManager {
             var currentTotal = totalSize
             for file in sortedFiles {
                 if currentTotal <= maxTotalSize { break }
-                if !filesToDelete.contains(file) {
+                if file.standardizedFileURL != currentFileURL,
+                   !filesToDelete.contains(file) {
                     let fileSize = (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
                     filesToDelete.append(file)
                     currentTotal -= fileSize
@@ -178,12 +184,17 @@ public actor TraceFileManager {
 
     /// 자동 정리 시작
     public func startAutoCleanup() {
-        cleanupTask?.cancel()
+        guard !isAutoCleanupStarted else { return }
+        isAutoCleanupStarted = true
+        try? cleanup()
+
+        guard retentionPolicy.cleanupInterval > 0 else { return }
+        let cleanupInterval = retentionPolicy.cleanupInterval
         cleanupTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self = self else { break }
-                try? await Task.sleep(nanoseconds: UInt64(self.retentionPolicy.cleanupInterval * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(cleanupInterval * 1_000_000_000))
                 guard !Task.isCancelled else { break }
+                guard let self else { break }
                 try? await self.cleanup()
             }
         }
@@ -193,6 +204,7 @@ public actor TraceFileManager {
     public func stopAutoCleanup() {
         cleanupTask?.cancel()
         cleanupTask = nil
+        isAutoCleanupStarted = false
     }
 
     /// 현재 파일 닫기
@@ -206,24 +218,67 @@ public actor TraceFileManager {
 
     // MARK: - Private
 
-    private func getOrCreateCurrentLogFile() throws -> URL {
+    private func getOrCreateCurrentLogFile(incomingByteCount: Int) throws -> URL {
         let today = dateFormatter.string(from: Date())
-        let fileName = "log-\(today).\(retentionPolicy.fileExtension)"
-        let fileURL = baseDirectory.appendingPathComponent(fileName)
-
-        // 날짜가 바뀌었거나 파일이 없으면 새로 생성
-        if currentLogFileURL?.lastPathComponent != fileName {
+        if let currentLogFileURL,
+           rotationIndex(for: currentLogFileURL, date: today) == nil {
             closeCurrentFile()
-
-            if !fm.fileExists(atPath: fileURL.path) {
-                fm.createFile(atPath: fileURL.path, contents: nil)
-            }
-
-            currentLogFileURL = fileURL
-            currentFileSize = (try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
         }
 
-        return fileURL
+        if currentLogFileURL == nil {
+            try openLatestLogFile(for: today)
+        }
+
+        if currentFileSize > 0,
+           currentFileSize + incomingByteCount > retentionPolicy.maxFileSize {
+            closeCurrentFile()
+            try openNextLogFile(for: today)
+        }
+
+        guard let currentLogFileURL else {
+            throw LogFileError.fileNotFound
+        }
+        return currentLogFileURL
+    }
+
+    private func openLatestLogFile(for date: String) throws {
+        let files = try allLogFiles()
+        let latestIndex = files.compactMap { rotationIndex(for: $0, date: date) }.max()
+        let fileURL = logFileURL(for: date, rotationIndex: latestIndex ?? 0)
+        try openLogFile(at: fileURL)
+    }
+
+    private func openNextLogFile(for date: String) throws {
+        let files = try allLogFiles()
+        let nextIndex = (files.compactMap { rotationIndex(for: $0, date: date) }.max() ?? -1) + 1
+        try openLogFile(at: logFileURL(for: date, rotationIndex: nextIndex))
+    }
+
+    private func openLogFile(at fileURL: URL) throws {
+        if !fm.fileExists(atPath: fileURL.path) {
+            guard fm.createFile(atPath: fileURL.path, contents: nil) else {
+                throw LogFileError.writeFailed
+            }
+        }
+
+        currentLogFileURL = fileURL
+        currentFileSize = (try fm.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
+    }
+
+    private func logFileURL(for date: String, rotationIndex: Int) -> URL {
+        let suffix = rotationIndex == 0 ? "" : String(format: "-%04d", rotationIndex)
+        let fileName = "log-\(date)\(suffix).\(retentionPolicy.fileExtension)"
+        return baseDirectory.appendingPathComponent(fileName)
+    }
+
+    private func rotationIndex(for fileURL: URL, date: String) -> Int? {
+        let baseName = "log-\(date)"
+        let fileName = fileURL.deletingPathExtension().lastPathComponent
+        if fileName == baseName { return 0 }
+
+        let prefix = baseName + "-"
+        guard fileName.hasPrefix(prefix) else { return nil }
+        return Int(fileName.dropFirst(prefix.count))
     }
 
     deinit {
