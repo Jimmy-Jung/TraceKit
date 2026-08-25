@@ -1534,6 +1534,81 @@ await TraceKit.trackScreen("CardInput", contextID: contextID, isSensitive: true)
 - GA 어댑터 사용 시 `FirebaseAutomaticScreenReportingEnabled = false`로 화면 자동 보고만
   끄고 `trackScreen()` 단일 소스로 수집한다 (§4.3 체크리스트, 이중 집계 4유형 방지).
 
+##### `\.traceContextID` environment 값 — 레퍼런스 구현 스케치
+
+`@Environment(\.traceContextID)`는 SwiftUI 내장 값이 아니라 `ScreenTracking+SwiftUI.swift`
+레퍼런스(§4.7 카탈로그, Phase 4)가 정의하는 **커스텀 environment 값**이다. SwiftUI 뷰는
+`UIWindowScene`에 직접 접근할 수 없으므로, 루트에서 UIKit 브리지로 scene 식별자를 1회
+획득해 environment로 하위 전파한다 — 매 뷰에 contextID를 파라미터로 넘기는 보일러플레이트
+제거가 목적이다.
+
+```swift
+// ① 커스텀 키 정의 — 레퍼런스 코드는 Swift 5.9 호환 유지 규칙(§4.7)이므로
+//    @Entry 매크로(Xcode 16+) 대신 EnvironmentKey 방식
+private struct TraceContextIDKey: EnvironmentKey {
+    static let defaultValue: TraceContextID? = nil   // 주입 전·프리뷰에서는 nil
+}
+
+extension EnvironmentValues {
+    var traceContextID: TraceContextID? {
+        get { self[TraceContextIDKey.self] }
+        set { self[TraceContextIDKey.self] = newValue }
+    }
+}
+
+// ② scene 식별자 획득 — SwiftUI는 windowScene 미노출이라 UIKit 브리지로 1회 읽음
+private struct WindowSceneReader: UIViewRepresentable {
+    let onResolve: (UIWindowScene) -> Void
+
+    func makeUIView(context: Context) -> SceneProbeView {
+        SceneProbeView(onResolve: onResolve)
+    }
+    func updateUIView(_ uiView: SceneProbeView, context: Context) {}
+}
+
+final class SceneProbeView: UIView {
+    let onResolve: (UIWindowScene) -> Void
+    init(onResolve: @escaping (UIWindowScene) -> Void) {
+        self.onResolve = onResolve
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let scene = window?.windowScene { onResolve(scene) }
+    }
+}
+
+// ③ 루트에 한 번 감싸는 scope — 이하 전 뷰가 @Environment로 읽음
+struct TraceContextScope<Content: View>: View {
+    @State private var contextID: TraceContextID?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .environment(\.traceContextID, contextID)
+            .background(
+                WindowSceneReader { scene in
+                    contextID = TraceContextID(scene.session.persistentIdentifier)
+                }
+                .frame(width: 0, height: 0)
+            )
+    }
+}
+
+// 사용 — WindowGroup이 scene마다 뷰 트리를 새로 만들므로
+// scene별로 다른 persistentIdentifier가 주입된다 (R-6 격리 성립 지점)
+WindowGroup {
+    TraceContextScope {
+        RootView()
+    }
+}
+```
+
+Optional인 이유: 주입 완료 전 첫 프레임과 Xcode 프리뷰에서는 nil이다. 호출부는 nil이면
+그대로 `contextID: nil`로 전달한다 — "화면 임의 추론 금지" 규칙(§4.3)과 일치.
+
 #### 4.9.6 사용자 컨텍스트 — 로그인·로그아웃
 
 ```swift

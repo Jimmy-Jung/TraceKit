@@ -138,3 +138,6 @@ Projects/TraceKitDemo/*.xcworkspace
 
 # Firebase configuration (개발자별로 설정)
 **/GoogleService-Info.plist
+
+# Serena
+.serena/
