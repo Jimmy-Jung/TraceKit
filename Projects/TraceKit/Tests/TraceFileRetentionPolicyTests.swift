@@ -86,6 +86,21 @@ struct TraceFileRetentionPolicyTests {
         #expect(policy.maxTotalSize == nil)
     }
 
+    @Test("음수 보관 정책 값을 0으로 정규화")
+    func negativeValuesAreNormalized() {
+        let policy = TraceFileRetentionPolicy(
+            retentionDays: -1,
+            maxTotalSize: -1,
+            maxFileSize: -1,
+            cleanupInterval: -1
+        )
+
+        #expect(policy.retentionDays == 0)
+        #expect(policy.maxTotalSize == 0)
+        #expect(policy.maxFileSize == 0)
+        #expect(policy.cleanupInterval == 0)
+    }
+
     // MARK: - Equatable Tests
 
     @Test("동일 정책 비교")

@@ -25,6 +25,9 @@ public actor FileTraceDestination: TraceDestination {
     /// 버퍼 플러시 크기
     private let bufferSize: Int
 
+    /// 자동 정리 시작 여부
+    private var didStartAutoCleanup = false
+
     public init(
         minLevel: TraceLevel = .verbose,
         isEnabled: Bool = true,
@@ -40,6 +43,7 @@ public actor FileTraceDestination: TraceDestination {
     }
 
     public func log(_ message: TraceMessage) async {
+        await startAutoCleanupIfNeeded()
         guard shouldLog(message) else { return }
 
         let formattedMessage = formatter.format(message)
@@ -51,6 +55,7 @@ public actor FileTraceDestination: TraceDestination {
     }
 
     public func flush(_ messages: [TraceMessage]) async {
+        await startAutoCleanupIfNeeded()
         for message in messages {
             if shouldLog(message) {
                 let formattedMessage = formatter.format(message)
@@ -79,6 +84,13 @@ public actor FileTraceDestination: TraceDestination {
 
     /// 남은 버퍼 강제 플러시
     public func forceFlush() async {
+        await startAutoCleanupIfNeeded()
         await flushBuffer()
+    }
+
+    private func startAutoCleanupIfNeeded() async {
+        guard !didStartAutoCleanup else { return }
+        didStartAutoCleanup = true
+        await fileManager.startAutoCleanup()
     }
 }

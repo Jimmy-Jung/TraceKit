@@ -19,7 +19,7 @@
 - [x] `CrashTracePreserver.persistSync()`의 lock과 mmap pointer 수명을 안전하게 만들고 TSan race를 제거한다.
 - [x] custom signal handler가 기존 handler와 crash semantics를 훼손하지 않도록 정리한다.
 - [x] `sampleRate`, `bufferSize`, `flushInterval`을 builder/runtime configuration의 실제 실행 정책에 연결한다.
-- [ ] 파일 크기 rotation과 retention 자동 정리가 실제로 동작하도록 수정한다.
+- [x] 파일 크기 rotation과 retention 자동 정리가 실제로 동작하도록 수정한다.
 - [ ] crash marker가 있는 비정상 종료만 복구하고 정상 종료 데이터는 crash로 오인하지 않도록 한다.
 - [ ] buffer handler 설치 전 로그 유실과 metadata/Launch Argument 중복 key fatal error를 제거한다.
 - [ ] README와 Documents의 설치 URL, 버전, 공개 API, 제품·플랫폼 설명을 현재 코드와 일치시킨다.
