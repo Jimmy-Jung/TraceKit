@@ -67,9 +67,13 @@ Release token은 배포용 Mixpanel 프로젝트를 준비한 뒤에만 입력�
 
 ## 앱 화면
 
+> 세로형 화면은 문서 가독성을 위해 축소했습니다. 이미지를 누르면 원본 크기로 볼 수 있습니다.
+
 ### 1. Feature Lab
 
-![Feature Lab](Docs/Screenshots/app/01-feature-lab.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/01-feature-lab.png"><img src="Docs/Screenshots/app/01-feature-lab.png" alt="Feature Lab" width="360"></a>
+</p>
 
 로그 6단계, 분석 이벤트, 화면 조회, 로그인/로그아웃, typed error, 성공·실패·취소 측정, 수동 span, MetricKit 진단 fixture, 개인정보 마스킹을 독립적으로 실행합니다. 각 버튼은 “요청됨”만 표시하고 실제 수신 결과는 Timeline에서 확인합니다.
 
@@ -101,9 +105,9 @@ await TraceKit.setUser(id: nil)
 
 ### 2. Live Timeline
 
-<p>
-  <img src="Docs/Screenshots/app/02-live-timeline.png" alt="Live Timeline" width="49%">
-  <img src="Docs/Screenshots/app/03-timeline-detail.png" alt="Timeline detail" width="49%">
+<p align="center">
+  <a href="Docs/Screenshots/app/02-live-timeline.png"><img src="Docs/Screenshots/app/02-live-timeline.png" alt="Live Timeline" width="360"></a>
+  <a href="Docs/Screenshots/app/03-timeline-detail.png"><img src="Docs/Screenshots/app/03-timeline-detail.png" alt="Timeline detail" width="360"></a>
 </p>
 
 모든 semantic channel을 한 목록으로 모읍니다. 검색, 채널 필터, 자동 스크롤, 전체 삭제를 지원하며 항목을 누르면 원본 message, metadata, `contextID`, correlation 정보를 확인할 수 있습니다. 외부 벤더 전송 여부와 별개로 pipeline 입력이 정상인지 먼저 판별할 때 사용합니다.
@@ -125,7 +129,9 @@ FeatureLabView()
 
 ### 3. Integration Scenarios
 
-![Integration Scenarios](Docs/Screenshots/app/04-integration-scenarios.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/04-integration-scenarios.png"><img src="Docs/Screenshots/app/04-integration-scenarios.png" alt="Integration Scenarios" width="360"></a>
+</p>
 
 결제 성공, 카드 한도 초과, 사용자 취소를 같은 흐름에서 재현합니다. 한 번의 사용자 행동에서 로그·이벤트·typed error·span이 어떻게 함께 생성되고 같은 `contextID`로 연결되는지 확인할 수 있습니다.
 
@@ -146,13 +152,17 @@ await TraceKit.endSpan(span, status: .success)
 
 ### 4. System Hub
 
-![System Hub](Docs/Screenshots/app/05-system-hub.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/05-system-hub.png"><img src="Docs/Screenshots/app/05-system-hub.png" alt="System Hub" width="360"></a>
+</p>
 
 System Hub는 운영 설정과 진단 도구를 다섯 화면으로 나눕니다.
 
 #### Runtime
 
-![Runtime settings](Docs/Screenshots/app/06-runtime.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/06-runtime.png"><img src="Docs/Screenshots/app/06-runtime.png" alt="Runtime settings" width="360"></a>
+</p>
 
 최소 로그 레벨, sampling rate, 버퍼 수와 flush 주기를 바꾸고 즉시 적용합니다. 개인정보 마스킹과 persistence 허용은 원격 설정으로 완화할 수 없는 빌드 시점 경계로 표시됩니다.
 
@@ -169,28 +179,34 @@ await TraceKit.flush()
 
 #### Remote Config
 
-![Remote Config](Docs/Screenshots/app/07-remote-config.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/07-remote-config.png"><img src="Docs/Screenshots/app/07-remote-config.png" alt="Remote Config" width="360"></a>
+</p>
 
 Firebase fetch 상태, 값의 출처, sampling/rate limit, 활성 destination을 보여 줍니다. `tracekit_enable_analytics`는 `firebase.analytics`와 `mixpanel.analytics`를 함께 제어합니다. 비활성 중 사용자가 바뀌거나 logout되면 재활성화 시 최신 user context를 다음 이벤트보다 먼저 동기화합니다. 원격 값이 개인정보 경계를 느슨하게 만들 수는 없습니다.
 
 #### Storage
 
-<p>
-  <img src="Docs/Screenshots/app/08-storage.png" alt="Log storage" width="49%">
-  <img src="Docs/Screenshots/app/09-log-content.png" alt="Stored log content" width="49%">
+<p align="center">
+  <a href="Docs/Screenshots/app/08-storage.png"><img src="Docs/Screenshots/app/08-storage.png" alt="Log storage" width="360"></a>
+  <a href="Docs/Screenshots/app/09-log-content.png"><img src="Docs/Screenshots/app/09-log-content.png" alt="Stored log content" width="360"></a>
 </p>
 
 bounded file destination이 만든 파일을 조회하고 원문 보기, 공유, 개별/전체 삭제를 실행합니다. 외부 네트워크가 끊겨도 기기 안에 남는 운영 증거와 retention 동작을 확인할 수 있습니다.
 
 #### Crash Lab
 
-![Crash Lab](Docs/Screenshots/app/10-crash-lab.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/10-crash-lab.png"><img src="Docs/Screenshots/app/10-crash-lab.png" alt="Crash Lab" width="360"></a>
+</p>
 
 크래시 직전 로그 기록, mmap marker 복구, `fatalError`·`NSException`·force unwrap·array index 실제 크래시를 제공합니다. 실제 크래시는 앱을 종료하므로 문서 확인 중에는 “크래시 로그 기록”과 시뮬레이션부터 사용하세요.
 
 #### Adapters & Diagnostics
 
-![Adapters and diagnostics](Docs/Screenshots/app/11-adapters-diagnostics.png)
+<p align="center">
+  <a href="Docs/Screenshots/app/11-adapters-diagnostics.png"><img src="Docs/Screenshots/app/11-adapters-diagnostics.png" alt="Adapters and diagnostics" width="360"></a>
+</p>
 
 로컬 destination, Firebase, Sentry, Mixpanel, MetricKit source의 등록 상태를 한 화면에서 확인합니다. “등록됨”은 설정 파일을 읽고 adapter를 연결했다는 뜻이며, 외부 서비스 수신 성공과는 다릅니다. 수신 여부는 아래 콘솔에서 별도로 확인합니다.
 
@@ -198,7 +214,9 @@ bounded file destination이 만든 파일을 조회하고 원문 보기, 공유,
 
 ### Firebase
 
-![Firebase Analytics Realtime](Docs/Screenshots/consoles/firebase-analytics.png)
+<p align="center">
+  <a href="Docs/Screenshots/consoles/firebase-analytics.png"><img src="Docs/Screenshots/consoles/firebase-analytics.png" alt="Firebase Analytics Realtime" width="900"></a>
+</p>
 
 Realtime에서 활성 사용자와 `FeatureLab` 화면 조회를 확인합니다. 공개 문서에서는 지도와 지명 영역을 불투명 마스킹했습니다.
 
@@ -211,7 +229,9 @@ SDK의 자동 화면 수집은 꺼 두고 `TraceKit.trackScreen`만 사용하므
 
 ### Sentry
 
-![Sentry Console](Docs/Screenshots/consoles/sentry-issue.png)
+<p align="center">
+  <a href="Docs/Screenshots/consoles/sentry-issue.png"><img src="Docs/Screenshots/consoles/sentry-issue.png" alt="Sentry Console" width="900"></a>
+</p>
 
 캡처에서는 iPhone 17 Pro·iOS 26.5에서 Sentry SDK가 자동 감지한 App Hanging issue 1건을 확인할 수 있습니다. 이는 SDK 자체 감지 결과이며 `SentryTraceDestination`이 TraceKit error를 전달했다는 증거는 아닙니다. Adapter 경로는 Feature Lab의 typed error를 실행한 뒤 Sentry issue에서 별도로 확인합니다.
 
@@ -222,7 +242,9 @@ SDK의 자동 화면 수집은 꺼 두고 `TraceKit.trackScreen`만 사용하므
 
 ### Mixpanel
 
-![Mixpanel Events](Docs/Screenshots/consoles/mixpanel-events.png)
+<p align="center">
+  <a href="Docs/Screenshots/consoles/mixpanel-events.png"><img src="Docs/Screenshots/consoles/mixpanel-events.png" alt="Mixpanel Events" width="900"></a>
+</p>
 
 Live View에서 `feature_lab_action_tap` 1건과 `element_type=button`, Mixpanel Swift SDK 6.3.0 property를 확인했습니다. 공개 문서에서는 City·Country·Region 값을 불투명 마스킹했습니다.
 
