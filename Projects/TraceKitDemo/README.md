@@ -9,7 +9,7 @@ TraceKit의 로그, 에러, 분석, 성능, 사용자 컨텍스트, 진단 채�
 ## 한눈에 보기
 
 ```text
-Feature Lab / Scenarios
+Feature Lab / Scenarios / UIKit
           │
           ▼
        TraceKit
@@ -24,6 +24,7 @@ Feature Lab / Scenarios
 |---|---|---|
 | 로그 레벨, typed error, 이벤트, 화면, 사용자, span, privacy | Feature Lab | Timeline, Firebase, Sentry, Mixpanel |
 | 실제 성공·실패·취소 흐름 | Scenarios | 이벤트·에러·span의 상관관계 |
+| 입력, navigation, alert, error, crash | UIKit | Timeline, Firebase Analytics·Crashlytics, Sentry, Mixpanel |
 | 로컬 수신 결과와 metadata | Timeline | 외부 콘솔을 열지 않아도 즉시 검증 |
 | 런타임 정책, Remote Config, 파일, 크래시, adapter 상태 | System Hub | 운영 제어와 장애 복구 경계 |
 
@@ -156,7 +157,138 @@ await TraceKit.endSpan(span, status: .success)
 
 `ProductList → Cart → Checkout → OrderComplete·PaymentError·CheckoutCancelled → IntegrationScenarios`를 모두 같은 `contextID`로 기록하면 `Previous Screen`이 한 여정으로 이어집니다. 화면 이름은 분석용 semantic 이름이지만 실제 SwiftUI 타입은 계속 `IntegrationScenariosView`이므로 `screenClass`도 그 값을 유지합니다. 분석 단계를 표현하려고 존재하지 않는 Swift 타입 이름을 만들지 마세요.
 
-### 4. System Hub
+### 4. UIKit Interaction Demo
+
+<p align="center">
+  <a href="Docs/Screenshots/uikit-demo/01-uikit-demo-input.png"><img src="Docs/Screenshots/uikit-demo/01-uikit-demo-input.png" alt="UIKit demo input and actions" width="280"></a>
+  <a href="Docs/Screenshots/uikit-demo/02-uikit-navigation-detail.png"><img src="Docs/Screenshots/uikit-demo/02-uikit-navigation-detail.png" alt="UIKit navigation detail" width="280"></a>
+  <a href="Docs/Screenshots/uikit-demo/03-uikit-alert.png"><img src="Docs/Screenshots/uikit-demo/03-uikit-alert.png" alt="UIKit alert" width="280"></a>
+</p>
+
+네 번째 `UIKit` 탭은 SwiftUI `TabView` 안에 `UIViewControllerRepresentable`로 `UINavigationController` 전체를 넣습니다. 상세 이동은 UIKit navigation subtree가 소유하므로 SwiftUI `NavigationStack`과 back stack을 섞지 않습니다.
+
+```swift
+struct UIKitDemoView: UIViewControllerRepresentable {
+    @Environment(\.traceContextID) private var contextID
+    let onShowTimeline: () -> Void
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let model = UIKitDemoModel(contextID: contextID)
+        let root = UIKitDemoViewController(model: model, onShowTimeline: onShowTimeline)
+        return UINavigationController(rootViewController: root)
+    }
+
+    func updateUIViewController(
+        _ navigationController: UINavigationController,
+        context: Context
+    ) {
+        let root = navigationController.viewControllers.first as? UIKitDemoViewController
+        root?.update(contextID: contextID, onShowTimeline: onShowTimeline)
+        (navigationController.topViewController as? UIKitDemoDetailViewController)?
+            .contextDidUpdate()
+    }
+}
+```
+
+`contextID`는 첫 프레임에 아직 없을 수 있습니다. root와 detail controller는 실제로 보이는 appearance마다 한 번만 화면을 기록하고, context가 늦게 도착하면 현재 화면을 다시 확인해 누락을 막습니다. 한 동작에서 log·event·error를 보낼 때는 entry 시점의 `contextID`를 복사해 actor suspension 사이에 서로 다른 context가 섞이지 않게 합니다.
+
+#### 동작과 확인 위치
+
+| UIKit 동작 | TraceKit signal | Timeline | Monitoring 콘솔 | 제품 분석 콘솔 |
+|---|---|---|---|---|
+| 입력 제출 | log + `uikit_input_submitted` | `character_count`, `element_type` | 뒤따르는 issue의 breadcrumb | Firebase Analytics, Mixpanel Events |
+| 상세 push/pop | log + `uikit_detail_tap` + screen | `UIKitDemo → UIKitDemoDetail → UIKitDemo` | navigation log는 breadcrumb | `Screen Viewed`, `screen_view`, Flows |
+| alert 표시·응답 | log + `uikit_alert_presented` + `uikit_alert_action` | `alert_id`, `action` 순서 | 뒤따르는 issue의 breadcrumb | Firebase Analytics, Mixpanel Events |
+| Typed Error | log + `uikit_error_generated` + error | breadcrumb 직후 typed error | Crashlytics non-fatal, Sentry issue | Firebase Analytics, Mixpanel Events |
+| 안전한 simulation | log + `uikit_crash_simulated` + error + crash marker | 앱 종료 없이 전체 순서 | Crashlytics non-fatal, Sentry issue | 결정적으로 확인 가능한 crash demo event |
+| 실제 crash | fatal log + `uikit_crash_requested` + `fatalError` | 종료 전까지의 signal | Crashlytics·Sentry crash | 종료 직전 event는 best-effort |
+| 타임라인 열기 | log + `uikit_timeline_tap` + screen | event 뒤 `LiveTimeline` 진입 | breadcrumb | Firebase Analytics, Mixpanel Events |
+
+<p align="center">
+  <a href="Docs/Screenshots/uikit-demo/04-timeline-signals.png"><img src="Docs/Screenshots/uikit-demo/04-timeline-signals.png" alt="UIKit demo signals in TraceKit Timeline" width="360"></a>
+</p>
+
+위 Timeline 캡처는 같은 `contextID`에서 안전한 crash simulation을 실행한 결과입니다. `uikit_crash_simulated`, `UIKitDemoError.simulatedCrash`, crash marker용 fatal log와 `UIKitDemo → LiveTimeline` 화면 이동을 앱 종료 없이 반복 검증할 수 있습니다.
+
+#### 사용자 입력을 안전하게 기록하기
+
+입력 원문은 log message, event property, error payload 어디에도 넣지 않습니다. 공백을 제거한 뒤 비어 있으면 signal을 만들지 않고, 유효하면 글자 수만 기록합니다.
+
+```swift
+let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+guard !trimmedInput.isEmpty else { return .empty }
+
+await TraceKit.track(
+    "uikit_input_submitted",
+    contextID: contextID,
+    properties: [
+        "character_count": .int(trimmedInput.count),
+        "element_type": .string("text_field"),
+    ]
+)
+```
+
+`TracePrivacyPolicy`가 metadata를 정제하더라도 원본 `Error.localizedDescription`과 `NSError.userInfo`까지 대신 안전하게 만들어 주지는 않습니다. 사용자 입력으로 error message를 조합하지 말고 `UIKitDemoError`처럼 고정된 typed error와 allowlist metadata를 사용하세요.
+
+#### 웹 콘솔에서 확인하기
+
+2026년 8월 26일 KST 실측에서 Mixpanel **Data → Events**의 검색창에 `uikit`을 입력했을 때 다음 7종 이벤트가 같은 익명 `distinct_id`로 확인됐습니다. 캡처의 `22 matches`는 같은 데모를 반복 실행한 누적 결과입니다.
+
+```text
+uikit_input_submitted → uikit_detail_tap
+→ uikit_alert_presented → uikit_alert_action
+→ uikit_error_generated → uikit_crash_simulated
+→ uikit_timeline_tap
+```
+
+##### Firebase Analytics — event와 parameter 확인
+
+<p align="center">
+  <a href="Docs/Screenshots/uikit-demo/05-firebase-uikit-events.png"><img src="Docs/Screenshots/uikit-demo/05-firebase-uikit-events.png" alt="Firebase DebugView showing UIKit demo event and parameters" width="900"></a>
+</p>
+
+Debug 실행 인자에 `-FIRDebugEnabled`를 추가하고 **Analytics → DebugView**를 엽니다. 위 실측 화면에서는 `uikit_error_generated`를 선택해 `error_kind=generated`를 확인했고, 같은 시간대의 `uikit_alert_action`도 인기 이벤트에 표시됐습니다. DebugView는 개발 기기의 near-real-time 수신과 parameter 값을 확인하는 화면이며 production 집계나 Crashlytics 수신 증거는 아닙니다. 화면 조회수는 Realtime의 **페이지 제목 및 화면 이름**, 장기 집계는 GA4의 Events·Pages and screens에서 별도로 확인합니다.
+
+##### Sentry — typed error와 직전 breadcrumb 확인
+
+<p align="center">
+  <a href="Docs/Screenshots/uikit-demo/06-sentry-uikit-issues.png"><img src="Docs/Screenshots/uikit-demo/06-sentry-uikit-issues.png" alt="Sentry UIKitDemoError breadcrumbs for safe crash simulation" width="900"></a>
+</p>
+
+**Issues**에서 `UIKitDemoError`를 검색합니다. 같은 실측 세션의 Issues 목록에서 `generated (Code: 0)`과 `simulatedCrash (Code: 1)`이 별도 non-fatal issue로 수신된 것을 확인했고, 위 이미지는 `simulatedCrash` detail입니다. Breadcrumbs에는 안전한 simulation의 `terminates_app=false`와 그보다 먼저 실행한 `uikit_error_generated` 직전 warning log의 `error_kind=generated`가 시간순으로 남아 있습니다. SDK network breadcrumb가 사이에 들어올 수 있으므로 벤더 간 행 번호가 아니라 UIKit category, timestamp, metadata로 순서를 맞춥니다. `simulatedCrash`는 앱을 종료하지 않으므로 native crash나 dSYM symbolication 성공 증거가 아닙니다.
+
+##### Mixpanel — 원시 product event와 property 확인
+
+<p align="center">
+  <a href="Docs/Screenshots/uikit-demo/07-mixpanel-uikit-events.png"><img src="Docs/Screenshots/uikit-demo/07-mixpanel-uikit-events.png" alt="Mixpanel UIKit demo events and custom properties" width="900"></a>
+</p>
+
+**Data → Events**에서 `uikit`을 검색하면 종료 없이 실행한 7종 event를 같은 익명 사용자 흐름으로 확인할 수 있습니다. 위 실측 화면은 `uikit_crash_simulated`의 **Your Properties**를 펼쳐 `screen=UIKitDemo`, `terminates_app=false`를 확인한 결과이며, 문서 캡처에서는 `distinct_id`와 지역 열을 숨겼습니다. 이 event는 product analytics signal일 뿐 error payload나 stack trace가 아닙니다. 화면별 횟수는 **Insights**에서 `Screen Viewed`를 `Screen Name`으로 breakdown하고, 여정은 **Flows**에서 `Screen Viewed`를 `Screen Name`으로 expand해 `UIKitDemo ↔ UIKitDemoDetail` 순서를 확인합니다.
+
+한 번의 UIKit 동작에서 제품 분석과 monitoring이 함께 보이는 이유는 analytics event와 typed error를 별도 channel로 연속 기록하기 때문입니다.
+
+```swift
+await recordInteraction(
+    level: .warning,
+    message: "UIKit typed error 생성 직전",
+    event: "uikit_error_generated",
+    properties: ["error_kind": .string("generated")],
+    contextID: contextID
+)
+await TraceKit.record(
+    UIKitDemoError.generated,
+    severity: .error,
+    category: "UIKitDemo",
+    contextID: contextID,
+    metadata: ["source": .string("error_button")]
+)
+```
+
+Firebase Analytics와 Mixpanel은 앞의 `TraceKit.track`을 제품 event로 받고, Sentry와 Crashlytics는 뒤의 `TraceKit.record`를 non-fatal error로 받습니다. Crashlytics는 **Crashlytics → Issues**에서 non-fatal과 crash를 나누고 event detail의 Logs에서 직전 breadcrumb를 확인합니다. log만 전송하면 독립 issue가 생기지 않습니다.
+
+실제 crash는 switch를 켠 뒤 destructive alert에서 다시 확인해야만 실행됩니다. 먼저 같은 빌드의 dSYM을 Firebase와 Sentry에 각각 업로드하세요. `TraceKit.flush()`는 TraceKit lane을 비우지만 Firebase Analytics·Mixpanel SDK 내부 network queue의 전송 완료를 보장하지 않으므로 `uikit_crash_requested`의 콘솔 도착을 실제 crash 성공 판정으로 사용하지 않습니다. 제품 분석의 결정적 검증은 앱이 종료되지 않는 `uikit_crash_simulated`, 실제 crash 판정은 Crashlytics·Sentry의 심볼화된 issue를 사용합니다.
+
+### 5. System Hub
 
 <p align="center">
   <a href="Docs/Screenshots/app/05-system-hub.png"><img src="Docs/Screenshots/app/05-system-hub.png" alt="System Hub" width="360"></a>
@@ -289,6 +421,13 @@ Live View에서 `feature_lab_action_tap` 1건과 `element_type=button`, Mixpanel
 | `checkout_completed` | 결제 성공 시나리오 완료 | `amount`, `currency` |
 | `checkout_failed` | 결제 실패 시나리오 완료 | `reason` |
 | `checkout_cancelled` | 결제 취소 시나리오 완료 | `reason` |
+| `uikit_input_submitted` | UIKit 입력 제출 | `character_count`, `element_type` |
+| `uikit_detail_tap` | UIKit 상세 push | `destination`, `element_type` |
+| `uikit_alert_presented`·`uikit_alert_action` | alert 표시·응답 | `alert_id`, `action` |
+| `uikit_error_generated` | typed error 실행 | `error_kind` |
+| `uikit_crash_simulated` | 안전한 crash simulation | `terminates_app=false` |
+| `uikit_crash_requested` | 실제 crash 최종 확인 | `terminates_app=true`, best-effort |
+| `uikit_timeline_tap` | UIKit에서 Timeline 열기 | `element_type` |
 
 Mixpanel SDK를 기능 화면에서 직접 호출하지 않습니다. 초기화와 변환은 Infrastructure adapter 한 곳에만 둡니다.
 

@@ -12,6 +12,7 @@ struct MainTabView: View {
         case featureLab
         case timeline
         case scenarios
+        case uikitDemo
         case system
 
         var title: String {
@@ -19,6 +20,7 @@ struct MainTabView: View {
             case .featureLab: "실험실"
             case .timeline: "타임라인"
             case .scenarios: "시나리오"
+            case .uikitDemo: "UIKit"
             case .system: "시스템"
             }
         }
@@ -28,6 +30,7 @@ struct MainTabView: View {
             case .featureLab: "hammer"
             case .timeline: "waveform.path.ecg"
             case .scenarios: "point.3.connected.trianglepath.dotted"
+            case .uikitDemo: "rectangle.3.group.bubble"
             case .system: "gearshape"
             }
         }
@@ -51,6 +54,12 @@ struct MainTabView: View {
                 .tag(Tab.scenarios)
                 .tabItem {
                     Label(Tab.scenarios.title, systemImage: Tab.scenarios.icon)
+                }
+
+            UIKitDemoView(onShowTimeline: showTimeline)
+                .tag(Tab.uikitDemo)
+                .tabItem {
+                    Label(Tab.uikitDemo.title, systemImage: Tab.uikitDemo.icon)
                 }
 
             SystemHubView()

@@ -65,12 +65,22 @@ Mixpanel은 다음 파일에서 앱 시작 시 한 번만 초기화합니다.
 | Event | Trigger | Key properties | Source |
 |---|---|---|---|
 | `feature_lab_action_tap` | Feature Lab Analytics Event 실행 | `element_id`, `element_type` | `FeatureLabModel.swift` |
-| `Screen Viewed` | `TraceKit.trackScreen` | `Screen Name`, `Screen Class`, `Previous Screen` | `ScreenTracking+SwiftUI.swift`, Mixpanel adapter |
+| `Screen Viewed` | `TraceKit.trackScreen` | `Screen Name`, `Screen Class`, `Previous Screen` | `ScreenTracking+SwiftUI.swift`, `UIKitDemoModel.swift`, Mixpanel adapter |
 | `checkout_completed` | 성공 시나리오 완료 | `amount`, `currency` | `IntegrationScenariosModel.swift` |
 | `checkout_failed` | 결제 실패 시나리오 완료 | `reason` | `IntegrationScenariosModel.swift` |
 | `checkout_cancelled` | 취소 시나리오 완료 | `reason` | `IntegrationScenariosModel.swift` |
+| `uikit_input_submitted` | 비어 있지 않은 UIKit 입력 제출 | `character_count`, `element_type` | `UIKitDemoModel.swift` |
+| `uikit_detail_tap` | UIKit 상세 화면 push 요청 | `destination`, `element_type` | `UIKitDemoModel.swift` |
+| `uikit_alert_presented` | UIKit alert 표시 | `alert_id` | `UIKitDemoModel.swift` |
+| `uikit_alert_action` | UIKit alert confirm/cancel | `alert_id`, `action` | `UIKitDemoModel.swift` |
+| `uikit_error_generated` | typed error 데모 실행 | `error_kind` | `UIKitDemoModel.swift` |
+| `uikit_crash_simulated` | 앱을 종료하지 않는 crash simulation 실행 | `terminates_app=false` | `UIKitDemoModel.swift` |
+| `uikit_crash_requested` | arm과 최종 확인 뒤 실제 crash 요청 | `terminates_app=true` | `UIKitDemoModel.swift` |
+| `uikit_timeline_tap` | UIKit 데모에서 Timeline 열기 | `element_type` | `UIKitDemoModel.swift` |
 
 TraceKitDemo에는 실제 회원가입 저장 흐름이 없으므로 `sign_up_completed`를 보내지 않습니다. 제품에 추가할 때는 DB 사용자 생성 성공 후 identify와 profile 설정을 마친 다음 한 번만 전송합니다.
+
+`uikit_crash_requested`는 프로세스 종료 직전 event라 업로드를 보장하지 않습니다. 실제 crash 성공 여부는 같은 빌드의 dSYM을 준비한 뒤 Crashlytics·Sentry issue에서 판정하고, 제품 분석에서는 `uikit_crash_simulated`를 결정적 재현 event로 사용합니다.
 
 ## 새 이벤트 추가
 

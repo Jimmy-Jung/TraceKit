@@ -25,12 +25,14 @@ final class CrashDemoViewModel: ObservableObject {
 
     // MARK: - Initialization
 
-    init() {
+    init(checksPreviousCrash: Bool = true) {
         preserver = TraceKitSetup.crashPreserver
 
-        Task {
-            await checkPreviousCrash()
-            await updateStatus()
+        if checksPreviousCrash {
+            Task {
+                await checkPreviousCrash()
+                await updateStatus()
+            }
         }
     }
 
@@ -59,7 +61,7 @@ final class CrashDemoViewModel: ObservableObject {
 
         // 1초마다 로그 생성
         logTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
+            guard let self else { return }
 
             Task { @MainActor in
                 let messages = [
@@ -111,12 +113,13 @@ final class CrashDemoViewModel: ObservableObject {
     }
 
     /// 크래시 시뮬레이션 (persistSync만 호출)
-    func simulateCrash() async {
+    func simulateCrash(contextID: TraceContextID? = nil) async {
         // 크래시 직전 로그 추가
         let crashLog = TraceMessage(
             level: .fatal,
             message: "💥 CRASH SIMULATED - App is about to crash",
             category: "CrashDemo",
+            contextID: contextID,
             file: #file,
             function: #function,
             line: #line
@@ -131,7 +134,11 @@ final class CrashDemoViewModel: ObservableObject {
 
         statusMessage = "💥 크래시 시뮬레이션 완료 (mmap 마커만)"
 
-        await TraceKit.fatal("크래시 시뮬레이션 실행", category: "Crash")
+        await TraceKit.fatal(
+            "크래시 시뮬레이션 실행",
+            category: "Crash",
+            contextID: contextID
+        )
 
         // 상태 업데이트
         try? await Task.sleep(nanoseconds: 100_000_000)
@@ -139,12 +146,13 @@ final class CrashDemoViewModel: ObservableObject {
     }
 
     /// 실제 크래시 발생 (SIGABRT)
-    func triggerRealCrash() async {
+    func triggerRealCrash(contextID: TraceContextID? = nil) async {
         // 크래시 직전 로그 추가
         let crashLog = TraceMessage(
             level: .fatal,
             message: "💥💥💥 REAL CRASH - App will terminate NOW",
             category: "CrashDemo",
+            contextID: contextID,
             file: #file,
             function: #function,
             line: #line
@@ -157,7 +165,11 @@ final class CrashDemoViewModel: ObservableObject {
         // 크래시 마커 기록
         preserver.persistSync()
 
-        await TraceKit.fatal("실제 크래시 발생!", category: "Crash")
+        await TraceKit.fatal(
+            "실제 크래시 발생!",
+            category: "Crash",
+            contextID: contextID
+        )
 
         // 약간의 지연 (로그 저장 시간 확보)
         try? await Task.sleep(nanoseconds: 200_000_000)
