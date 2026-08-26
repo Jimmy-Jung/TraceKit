@@ -32,7 +32,9 @@ public struct TraceMessage: Codable, Sendable, Identifiable, Equatable {
     /// 로그 발생 시간
     public let timestamp: Date
 
-    /// 로그 호출 파일 경로
+    /// 로그 호출 파일 (`#fileID` 형식의 `모듈/파일.swift`)
+    ///
+    /// `#file`을 쓰면 빌드 머신의 절대 경로가 담기고 벤더 콘솔로 그대로 전송된다.
     public let file: String
 
     /// 로그 호출 함수명

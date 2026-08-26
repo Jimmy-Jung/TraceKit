@@ -40,6 +40,7 @@ public struct TraceError: Sendable {
     /// 발생 시각
     public let timestamp: Date
 
+    /// 에러 기록 지점의 파일 (`#fileID` 형식의 `모듈/파일.swift`)
     public let file: String
     public let function: String
     public let line: Int
@@ -51,7 +52,7 @@ public struct TraceError: Sendable {
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue] = [:],
         timestamp: Date = Date(),
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) {

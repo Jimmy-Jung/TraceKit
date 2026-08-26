@@ -22,7 +22,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -51,7 +51,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -66,7 +66,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -81,7 +81,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -96,7 +96,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -111,7 +111,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -126,7 +126,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue]? = nil,
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -144,7 +144,7 @@ public extension TraceKit {
         category: String = "Default",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue] = [:],
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -189,7 +189,7 @@ public extension TraceKit {
         screenClass: String? = nil,
         isSensitive: Bool = false,
         properties: [String: TraceMetadataValue] = [:],
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
@@ -247,7 +247,7 @@ public extension TraceKit {
         category: String = "Performance",
         contextID: TraceContextID? = nil,
         metadata: [String: TraceMetadataValue] = [:],
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line,
         operation: @Sendable () async throws -> T
@@ -300,7 +300,7 @@ public extension TraceKit {
         _ started: TraceSpanStarted,
         status: TraceSpanStatus = .success,
         extra: [String: TraceMetadataValue] = [:],
-        file: String = #file,
+        file: String = #fileID,
         function: String = #function,
         line: Int = #line
     ) async {
