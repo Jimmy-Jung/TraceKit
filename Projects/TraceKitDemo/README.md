@@ -150,6 +150,12 @@ await TraceKit.track(
 await TraceKit.endSpan(span, status: .success)
 ```
 
+<p align="center">
+  <a href="Docs/Screenshots/analytics-demo/02-screen-journey-timeline.png"><img src="Docs/Screenshots/analytics-demo/02-screen-journey-timeline.png" alt="Checkout screen journey in Timeline" width="360"></a>
+</p>
+
+`ProductList → Cart → Checkout → OrderComplete·PaymentError·CheckoutCancelled → IntegrationScenarios`를 모두 같은 `contextID`로 기록하면 `Previous Screen`이 한 여정으로 이어집니다. 화면 이름은 분석용 semantic 이름이지만 실제 SwiftUI 타입은 계속 `IntegrationScenariosView`이므로 `screenClass`도 그 값을 유지합니다. 분석 단계를 표현하려고 존재하지 않는 Swift 타입 이름을 만들지 마세요.
+
 ### 4. System Hub
 
 <p align="center">
@@ -284,6 +290,124 @@ builder = builder
 
 `feature_lab_action_tap`을 누른 뒤 Live View에서 event 이름, `element_id=analytics_event`, `element_type=button`, 올바른 distinct ID를 확인합니다. 이 문서의 콘솔 화면은 실제 수신된 event를 기준으로 합니다.
 
+#### 1. 원시 이벤트 수신 확인: Events
+
+먼저 **Data → Events**에서 `Screen Viewed`가 들어오는지 확인합니다. 이 단계는 앱 → TraceKit → Mixpanel adapter → Mixpanel 수집 API가 연결됐는지 확인하는 곳입니다. 이벤트가 없다면 Insights나 Flows 설정을 바꾸기 전에 Timeline, Adapters & Diagnostics, Remote Config의 `mixpanel.analytics` 활성 상태를 먼저 확인하세요.
+
+#### 2. 화면별 열람 횟수: Insights
+
+<p align="center">
+  <a href="Docs/Screenshots/analytics-demo/04-mixpanel-screen-view-counts.png"><img src="Docs/Screenshots/analytics-demo/04-mixpanel-screen-view-counts.png" alt="Mixpanel Insights screen view counts by Screen Name" width="900"></a>
+</p>
+
+웹 콘솔에서 다음과 같이 설정합니다.
+
+1. **Create New → Insights**를 엽니다.
+2. Event로 **Screen Viewed**를 선택합니다.
+3. Metric을 **Total Events**로 둡니다.
+4. **Breakdown → Screen Name**을 추가합니다.
+5. 화면별 정확한 건수를 읽기 쉽도록 시각화를 **Table**로 바꿉니다.
+6. 앱 실행 시각에 맞춰 **Today** 또는 원하는 기간을 선택합니다.
+
+캡처에서는 총 69건이 수집됐고 `FeatureLab` 27건, `IntegrationScenarios` 10건, `ProductList`·`Cart`·`Checkout` 각 6건 등으로 분리됐습니다. **Total Events는 화면 노출 횟수**이므로 같은 사용자의 반복 진입도 모두 셉니다. 화면을 본 사람 수가 필요하면 metric을 **Unique Users**로 바꿔야 합니다.
+
+> Mixpanel의 `Today`는 프로젝트 timezone 기준입니다. 이 캡처는 2026년 8월 26일 KST에 실행했지만 콘솔에는 2026년 8월 25일 PDT로 표시됩니다. 앱 로그와 콘솔 날짜가 하루 다르면 수집 실패로 판단하기 전에 프로젝트 timezone을 확인하세요.
+
+#### 3. 사용자 화면 여정: Flows
+
+<p align="center">
+  <a href="Docs/Screenshots/analytics-demo/05-mixpanel-screen-flow.png"><img src="Docs/Screenshots/analytics-demo/05-mixpanel-screen-flow.png" alt="Mixpanel Flows expanded by Screen Name" width="900"></a>
+</p>
+
+웹 콘솔에서 화면 이동만 남기는 설정은 다음과 같습니다.
+
+1. **Create New → Flows**를 엽니다.
+2. 기준 step으로 **Screen Viewed**를 선택합니다.
+3. 예시처럼 이후 이동을 보려면 **0 Steps before, 3 Steps after**로 설정합니다.
+4. **Expand Events by Property → Screen Viewed → Screen Name**을 선택합니다.
+5. **Hide Events**에서 `feature_lab_action_tap`처럼 화면이 아닌 제품 이벤트를 숨깁니다.
+6. 기간을 맞추고 **Uniques**로 사용자 단위의 Sankey 흐름을 확인합니다.
+
+위 캡처는 `FeatureLab → FeatureLab → LiveTimeline → IntegrationScenarios` 방향으로 이동한 사용자를 집계한 결과입니다. Flows는 개별 로그 한 줄이 아니라 같은 `distinct_id`의 이벤트를 시간순으로 묶은 **집계 여정**입니다. 특정 사용자만 조사하려면 **Filter → Distinct ID**로 범위를 좁히거나 **Users**에서 해당 프로필의 이벤트 타임라인을 확인합니다.
+
+#### 4. 앱에서 `Screen Viewed` 만들기
+
+기능 코드에서는 Mixpanel SDK를 직접 호출하지 않고 논리적 화면이 실제로 노출된 지점에서 TraceKit만 호출합니다. 아래 코드는 데모의 checkout 여정에서 사용하는 실제 형태입니다.
+
+```swift
+await TraceKit.trackScreen(
+    "Checkout",
+    contextID: contextID,
+    screenClass: "IntegrationScenariosView",
+    properties: ["journey": .string("checkout_demo")]
+)
+```
+
+SwiftUI의 정적인 화면은 데모의 `trackScreen` modifier처럼 `contextID`가 준비된 뒤 한 번만 보고합니다.
+
+```swift
+IntegrationScenariosView()
+    .trackScreen(
+        "IntegrationScenarios",
+        contextID: contextID,
+        screenClass: "IntegrationScenariosView"
+    )
+```
+
+`MixpanelTraceDestination`은 Core의 `TraceScreenView`를 Mixpanel 관례로 한 곳에서 변환합니다. `Screen Name`은 adapter가 canonical 값으로 덮어씁니다. `Screen Name`, `Screen Class`, `Previous Screen`은 예약 property로 보고 호출부의 추가 `properties`에는 직접 넣지 마세요.
+
+```swift
+func track(_ screen: TraceScreenView) async {
+    var properties = screen.properties
+    properties["Screen Name"] = .string(screen.name)
+
+    if let screenClass = screen.screenClass {
+        properties["Screen Class"] = .string(screenClass)
+    }
+    if let previousScreen = screen.previousScreen {
+        properties["Previous Screen"] = .string(previousScreen)
+    }
+
+    await client.track(
+        event: "Screen Viewed",
+        properties: properties
+    )
+}
+```
+
+여정을 잇는 두 식별자는 역할이 다릅니다.
+
+| 값 | 계산·사용 주체 | 역할 |
+|---|---|---|
+| `contextID` | TraceKit | scene/session별 현재 화면을 격리하고 `Previous Screen`을 계산 |
+| Mixpanel `distinct_id` | Mixpanel SDK | 같은 사용자의 이벤트를 묶어 Flows와 Unique Users를 계산 |
+| `Screen Name` | 앱 → adapter | Insights와 Flows에서 펼칠 논리적 화면 이름 |
+| `Screen Class` | 앱 → adapter | 실제 SwiftUI/UIKit 화면 타입 또는 소유 화면 |
+
+현재 Mixpanel adapter는 `contextID` 자체를 event property로 보내지 않습니다. 따라서 같은 `contextID`만 전달했다고 Mixpanel 사용자가 연결되는 것은 아닙니다. 로그인 성공 뒤 안정적인 내부 사용자 ID를 설정하고, 계정 전환에는 새 ID를 전달하며, 모든 logout 경로에서 반드시 `nil`을 전달합니다.
+
+```swift
+// 로그인 또는 복원 성공 뒤
+await TraceKit.setUser(
+    id: authenticatedUser.id,
+    attributes: ["plan": .string(authenticatedUser.plan)]
+)
+
+// 모든 logout 경로
+await TraceKit.setUser(id: nil)
+```
+
+식별 전에는 Mixpanel Swift SDK 6.3.0이 `$device:<UUID>` 형태의 익명 `distinct_id`를 사용합니다. `identify`는 이후 이벤트를 로그인 사용자에게 연결하고, 이 데모의 adapter는 계정 전환 시 `reset → identify`, logout 시 `reset`하여 이전 사용자의 여정과 People property가 다음 사용자에게 섞이지 않게 합니다.
+
+화면 분석을 제품에 적용할 때는 다음을 함께 지킵니다.
+
+- `trackAutomaticEvents`를 `false`로 유지하고 `TraceKit.trackScreen`을 화면 수집의 단일 입력으로 사용합니다.
+- 화면 이름은 고정된 semantic 이름으로 관리하고 객체 설명이나 runtime 타입 문자열로 만들지 않습니다.
+- 하나의 실제 화면에서 단계가 바뀌는 flow라면 `Screen Name`은 `Cart`·`Checkout`처럼 바꾸되 `Screen Class`는 실제 소유 화면 타입으로 유지합니다.
+- `contextID`가 `nil`인 첫 프레임에는 보고하지 않고, 같은 노출을 `.task`, `.onAppear`, 수동 버튼에서 중복 전송하지 않습니다.
+- 같은 `contextID`의 첫 화면에는 직전 화면이 없으므로 `Previous Screen`이 생략되는 것이 정상입니다.
+- 앱 구현을 확인할 때는 **Events 수신 → Insights 집계 → Flows 여정 → identity** 순서로 좁혀 갑니다.
+
 ## Adapter 매핑
 
 | TraceKit semantic | Local | Firebase | Sentry | Mixpanel |
@@ -337,5 +461,6 @@ xcodebuild test \
 | Timeline에는 있고 외부 콘솔에는 없음 | adapter 등록 상태, Remote Config의 destination disable 목록, 외부 콘솔 시간 범위를 확인 |
 | 이벤트가 두 번 보임 | Firebase 자동 화면 수집과 Mixpanel automatic events가 꺼져 있는지 확인 |
 | 다른 사용자의 event가 이어짐 | 모든 logout에서 `TraceKit.setUser(id: nil)`을 호출하는지 확인 |
+| `Previous Screen`이 비어 있음 | 화면과 뒤따르는 event가 같은 `contextID`를 사용했는지, context 준비 전에 화면을 전송하지 않았는지 확인 |
 
 더 자세한 adapter 작성 원칙은 [ADAPTER_GUIDE.md](Sources/Infrastructure/ADAPTER_GUIDE.md), Core 설계는 [TraceKit Architecture Review](../../Documents/TraceKit_Architecture_Review.md)를 참고하세요.

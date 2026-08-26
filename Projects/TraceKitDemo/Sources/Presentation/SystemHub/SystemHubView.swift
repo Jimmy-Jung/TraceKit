@@ -7,6 +7,7 @@ import SwiftUI
 import TraceKit
 
 struct SystemHubView: View {
+    @SwiftUI.Environment(\.traceContextID) private var contextID
     @StateObject private var runtimeModel = SystemRuntimeModel()
     @StateObject private var remoteConfigModel = RemoteConfigControlViewModel()
     @StateObject private var settingsModel = SettingsViewModel()
@@ -46,6 +47,11 @@ struct SystemHubView: View {
                 }
             }
         }
+        .trackScreen(
+            "SystemHub",
+            contextID: contextID,
+            screenClass: "SystemHubView"
+        )
     }
 }
 

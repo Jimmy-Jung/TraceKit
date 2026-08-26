@@ -70,7 +70,9 @@ struct FeatureLabModelTests {
             let firstNewRecord = stream.records.count
             await model.run(action, contextID: contextID)
             await TraceKit.flush()
-            let actionRecords = Array(stream.records.dropFirst(firstNewRecord))
+            let actionRecords = stream.records.dropFirst(firstNewRecord).filter { item in
+                item.contextID == contextID.rawValue || item.kind.hasNoContextID
+            }
             assertExpectedSignals(for: action, in: actionRecords)
         }
 
@@ -85,7 +87,9 @@ struct FeatureLabModelTests {
             await scenarioModel.run(scenario, contextID: contextID)
             await TraceKit.flush()
             #expect(scenarioModel.step == terminalSteps[scenario])
-            let scenarioRecords = Array(stream.records.dropFirst(firstNewRecord))
+            let scenarioRecords = stream.records.dropFirst(firstNewRecord).filter {
+                $0.contextID == contextID.rawValue || $0.kind == .spanEnded
+            }
             assertExpectedSignals(for: scenario, in: scenarioRecords)
             scenarioModel.reset()
         }
@@ -189,12 +193,45 @@ struct FeatureLabModelTests {
             guard case let .event(event) = item.signal else { return false }
             return event.name == expectedEvent
         })
+
+        let screens = records.compactMap { item -> TraceScreenView? in
+            guard case let .screenView(screen) = item.signal else { return nil }
+            return screen
+        }
+        let terminalScreen = switch scenario {
+        case .success: "OrderComplete"
+        case .paymentFailure: "PaymentError"
+        case .cancellation: "CheckoutCancelled"
+        }
+        #expect(screens.map(\.name) == [
+            "ProductList",
+            "Cart",
+            "Checkout",
+            terminalScreen,
+            "IntegrationScenarios",
+        ])
+        #expect(screens.allSatisfy { $0.screenClass == "IntegrationScenariosView" })
+        #expect(screens.dropFirst().map(\.previousScreen) == [
+            "ProductList",
+            "Cart",
+            "Checkout",
+            terminalScreen,
+        ])
     }
 
     private func spanStatuses(in records: [TraceTimelineItem]) -> [TraceSpanStatus] {
         records.compactMap { item in
             guard case let .spanEnded(span) = item.signal else { return nil }
             return span.status
+        }
+    }
+}
+
+private extension TraceTimelineItem.Kind {
+    var hasNoContextID: Bool {
+        switch self {
+        case .spanEnded, .userContext, .diagnostic: true
+        case .log, .error, .event, .screen, .spanStarted: false
         }
     }
 }

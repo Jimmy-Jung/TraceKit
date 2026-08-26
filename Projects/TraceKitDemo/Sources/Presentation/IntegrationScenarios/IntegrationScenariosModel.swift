@@ -78,6 +78,18 @@ enum IntegrationScenarioStep: Sendable, Equatable {
         case .idle, .browsing, .cart, .payment: false
         }
     }
+
+    var analyticsScreenName: String? {
+        switch self {
+        case .idle: nil
+        case .browsing: "ProductList"
+        case .cart: "Cart"
+        case .payment: "Checkout"
+        case .completed: "OrderComplete"
+        case .failed: "PaymentError"
+        case .cancelled: "CheckoutCancelled"
+        }
+    }
 }
 
 enum PaymentScenarioError: LocalizedError, Sendable {
@@ -126,6 +138,7 @@ final class IntegrationScenariosModel {
         } catch is CancellationError {
             await completeCancellation(span: span, contextID: contextID)
         } catch {
+            await trackScreen(for: .failed, contextID: contextID)
             await TraceKit.record(
                 error,
                 category: "Checkout",
@@ -134,6 +147,7 @@ final class IntegrationScenariosModel {
             )
             await TraceKit.endSpan(span, status: .failure)
             finish(as: .failed, message: "예상하지 못한 오류로 시나리오가 종료되었습니다.")
+            await restoreScenarioScreen(contextID: contextID)
         }
     }
 
@@ -192,6 +206,7 @@ final class IntegrationScenariosModel {
     ) async throws {
         try Task.checkCancellation()
         advance(to: step)
+        await trackScreen(for: step, contextID: contextID)
         TraceLog.info(message, category: category, contextID: contextID)
         try await Task.sleep(for: .milliseconds(650))
     }
@@ -200,6 +215,7 @@ final class IntegrationScenariosModel {
         span: TraceSpanStarted,
         contextID: TraceContextID?
     ) async {
+        await trackScreen(for: .completed, contextID: contextID)
         TraceLog.info(
             "데모 결제가 완료되었습니다.",
             category: "Checkout",
@@ -213,12 +229,14 @@ final class IntegrationScenariosModel {
         )
         await TraceKit.endSpan(span, status: .success)
         finish(as: .completed, message: "결제 성공 시나리오가 끝났습니다.")
+        await restoreScenarioScreen(contextID: contextID)
     }
 
     private func completePaymentFailure(
         span: TraceSpanStarted,
         contextID: TraceContextID?
     ) async {
+        await trackScreen(for: .failed, contextID: contextID)
         let error = PaymentScenarioError.cardLimitExceeded
         TraceLog.error(
             "데모 결제가 카드 한도 초과로 실패했습니다.",
@@ -241,12 +259,14 @@ final class IntegrationScenariosModel {
         )
         await TraceKit.endSpan(span, status: .failure)
         finish(as: .failed, message: "결제 실패 시나리오가 끝났습니다.")
+        await restoreScenarioScreen(contextID: contextID)
     }
 
     private func completeCancellation(
         span: TraceSpanStarted,
         contextID: TraceContextID?
     ) async {
+        await trackScreen(for: .cancelled, contextID: contextID)
         TraceLog.info(
             "데모 결제 작업이 취소되었습니다.",
             category: "Checkout",
@@ -259,5 +279,29 @@ final class IntegrationScenariosModel {
         )
         await TraceKit.endSpan(span, status: .cancelled)
         finish(as: .cancelled, message: "작업 취소 시나리오가 끝났습니다.")
+        await restoreScenarioScreen(contextID: contextID)
+    }
+
+    private func trackScreen(
+        for step: IntegrationScenarioStep,
+        contextID: TraceContextID?
+    ) async {
+        guard let screenName = step.analyticsScreenName else { return }
+
+        await TraceKit.trackScreen(
+            screenName,
+            contextID: contextID,
+            screenClass: "IntegrationScenariosView",
+            properties: ["journey": .string("checkout_demo")]
+        )
+    }
+
+    private func restoreScenarioScreen(contextID: TraceContextID?) async {
+        await TraceKit.trackScreen(
+            "IntegrationScenarios",
+            contextID: contextID,
+            screenClass: "IntegrationScenariosView",
+            properties: ["entry": .string("scenario_completed")]
+        )
     }
 }
