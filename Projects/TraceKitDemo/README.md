@@ -6,6 +6,36 @@ TraceKit의 로그, 에러, 분석, 성능, 사용자 컨텍스트, 진단 채�
 
 > 이 문서의 앱·콘솔 이미지는 로컬 데모를 실행해 캡처한 실제 화면입니다. 프로젝트 토큰, DSN, 이메일 등 비밀정보와 개인 식별값은 포함하지 않으며, IP 기반 위치 영역은 마스킹했습니다.
 
+## 목차
+
+| 절 | 내용 |
+|---|---|
+| [한눈에 보기](#한눈에-보기) | 신호 흐름과 화면-콘솔 대응표 |
+| [1. 실행 준비](#1-실행-준비) | 요구사항, 프로젝트 생성, 외부 서비스 설정 |
+| [2. 검증 순서](#2-검증-순서) | 한 경계씩 통과시키는 순서와 dSYM 준비 |
+| [3. 앱 화면](#3-앱-화면) | Feature Lab · Live Timeline · Scenarios · UIKit · System Hub |
+| [4. 벤더 콘솔에서 확인하기](#4-벤더-콘솔에서-확인하기) | [Firebase](#firebase) · [Sentry](#sentry) · [Mixpanel](#mixpanel) |
+| [5. 신호별 전송 결과 비교](#5-신호별-전송-결과-비교) | 같은 신호가 벤더별로 어디까지 도달하는지 |
+| [6. Adapter 매핑](#6-adapter-매핑) | 채널 ↔ 벤더 API 대응 |
+| [7. 개인정보와 배포 경계](#7-개인정보와-배포-경계) | 마스킹·식별자·persistence 경계 |
+| [8. 검증](#8-검증) | 테스트 실행 |
+| [9. 문제 해결](#9-문제-해결) | 증상별 점검 순서 |
+
+### 캡처 위치
+
+이미지는 목적별로 폴더를 나눠 둡니다. 모든 이미지는 눌러서 원본 크기로 볼 수 있습니다.
+
+| 폴더 | 담는 것 |
+|---|---|
+| `Docs/Screenshots/app/` | 앱 화면 |
+| `Docs/Screenshots/firebase/` | Firebase Console |
+| `Docs/Screenshots/sentry/` | Sentry |
+| `Docs/Screenshots/mixpanel/` | Mixpanel |
+| `Docs/Screenshots/consoles/` | 초기에 찍은 벤더 콘솔 개요 |
+| `Docs/Screenshots/analytics-demo/` | 분석·A/B 흐름을 앱과 콘솔에 걸쳐 추적한 결과 |
+| `Docs/Screenshots/log-flow/` | 로그 한 건이 벤더별로 어디까지 가는지 |
+| `Docs/Screenshots/uikit-demo/` | UIKit 상호작용 흐름 |
+
 ## 한눈에 보기
 
 ```text
@@ -28,7 +58,7 @@ Feature Lab / Scenarios / UIKit
 | 로컬 수신 결과와 metadata | Timeline | 외부 콘솔을 열지 않아도 즉시 검증 |
 | 런타임 정책, Remote Config, 파일, 크래시, adapter 상태 | System Hub | 운영 제어와 장애 복구 경계 |
 
-## 실행 준비
+## 1. 실행 준비
 
 ### 요구사항
 
@@ -66,7 +96,7 @@ open TraceKitDemo.xcworkspace
 
 Release token은 배포용 Mixpanel 프로젝트를 준비한 뒤에만 입력합니다. Project Token은 수집 프로젝트를 식별하는 값이며 관리자 API secret은 아니지만, 소스에 직접 적지 않아 환경 혼입과 실수로 인한 전송을 방지합니다.
 
-## 데모에서 얻은 검증 순서
+## 2. 검증 순서
 
 외부 콘솔의 처리 지연 때문에 처음부터 Firebase·Sentry·Mixpanel만 보면 원인을 잘못 짚기 쉽습니다. 다음 순서로 한 경계를 통과할 때마다 증거를 확인하세요.
 
@@ -101,7 +131,7 @@ Swift Debug 빌드는 `TraceKitDemo.debug.dylib`도 포함할 수 있습니다. 
 
 Crashlytics 업로드 성공은 Sentry 업로드 성공이 아닙니다. 사용하는 모든 crash backend에 같은 빌드의 symbol을 각각 올린 뒤 crash를 재현하세요.
 
-## 앱 화면
+## 3. 앱 화면
 
 > 세로형 화면은 문서 가독성을 위해 축소했습니다. 이미지를 누르면 원본 크기로 볼 수 있습니다.
 
@@ -443,41 +473,221 @@ bounded file destination이 만든 파일을 조회하고 원문 보기, 공유,
 
 로컬 destination, Firebase, Sentry, Mixpanel, MetricKit source의 등록 상태를 한 화면에서 확인합니다. “등록됨”은 설정 파일을 읽고 adapter를 연결했다는 뜻이며, 외부 서비스 수신 성공과는 다릅니다. 수신 여부는 아래 콘솔에서 별도로 확인합니다.
 
-## 외부 콘솔에서 확인하기
+## 4. 벤더 콘솔에서 확인하기
+
+세 벤더가 받는 채널이 다릅니다. 어떤 콘솔에서 무엇을 확인해야 하는지 먼저 정리합니다.
+
+| 채널 | Firebase | Sentry | Mixpanel |
+|---|---|---|---|
+| 로그 | Crashlytics breadcrumb | Issue breadcrumb | 라우팅하지 않음 |
+| 에러 | Crashlytics non-fatal | Issues | 라우팅하지 않음 |
+| 이벤트·화면 | Analytics | 라우팅하지 않음 | Events · Insights · Flows |
+| 성능 | Performance 커스텀 trace | Traces transaction | 라우팅하지 않음 |
+| 사용자 | Crashlytics 사용자 ID·키 | Issue user context | Users 프로필 |
+| 원격 설정 | Remote Config · A/B Testing | 없음 | 없음 |
+
+TraceKit 호출 한 번이 여러 벤더로 나가는 것은 의도한 fan-out입니다. **한 벤더 안에서 같은 신호가 두 번 보이면** 자동 수집이나 중복 adapter 등록을 먼저 확인하세요.
 
 ### Firebase
 
-<p align="center">
-  <a href="Docs/Screenshots/consoles/firebase-analytics.png"><img src="Docs/Screenshots/consoles/firebase-analytics.png" alt="Firebase Analytics Realtime" width="900"></a>
-</p>
-
-Realtime에서 활성 사용자와 `FeatureLab` 화면 조회를 확인합니다. 공개 문서에서는 지도와 지명 영역을 불투명 마스킹했습니다.
-
-- Analytics: 이벤트·화면과 parameter, 사용자 수, 실시간 흐름
-- Crashlytics: non-fatal error와 실제 crash, 사용자·breadcrumb
-- Performance: TraceKit span을 custom trace로 확인
-- Remote Config: sampling, rate limit, destination 활성화를 앱 업데이트 없이 완화
+데모가 링크한 Firebase 제품은 Analytics · Crashlytics · Performance · Remote Config 네 개입니다(`Project.swift`). 아래 캡처는 모두 같은 시뮬레이터 실행에서 나온 실제 수신 결과이며, 각 콘솔 화면을 어떤 순서와 필터로 재현하는지는 [FIREBASE_CAPTURE_CHECKLIST.md](Docs/FIREBASE_CAPTURE_CHECKLIST.md)에 정리했습니다.
 
 SDK의 자동 화면 수집은 꺼 두고 `TraceKit.trackScreen`만 사용하므로 같은 화면이 자동/수동으로 중복 집계되지 않습니다.
 
-### Sentry
+#### Analytics — 이벤트와 parameter
 
 <p align="center">
-  <a href="Docs/Screenshots/consoles/sentry-issue.png"><img src="Docs/Screenshots/consoles/sentry-issue.png" alt="Sentry Console" width="900"></a>
+  <a href="Docs/Screenshots/firebase/01-debugview-event-stream.png"><img src="Docs/Screenshots/firebase/01-debugview-event-stream.png" alt="Firebase DebugView event stream" width="900"></a>
 </p>
 
-캡처에서는 iPhone 17 Pro·iOS 26.5에서 Sentry SDK가 자동 감지한 App Hanging issue 1건을 확인할 수 있습니다. 이는 SDK 자체 감지 결과이며 `SentryTraceDestination`이 TraceKit error를 전달했다는 증거는 아닙니다. Adapter 경로는 Feature Lab의 typed error를 실행한 뒤 Sentry issue에서 별도로 확인합니다.
+`-FIRDebugEnabled`로 실행하면 DebugView에서 이벤트가 수 초 안에 보입니다. 이 캡처의 `feature_lab_action_tap`, `uikit_alert_presented`는 모두 `TraceKit.track` 호출에서 나온 것입니다.
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/02-debugview-event-parameters.png"><img src="Docs/Screenshots/firebase/02-debugview-event-parameters.png" alt="Firebase DebugView event parameters" width="900"></a>
+</p>
+
+이벤트를 펼치면 `TraceEvent.properties`가 GA parameter로 변환된 결과를 확인할 수 있습니다. `alert_id = demo_confirmation`은 `UIKitDemoModel.recordAlertPresented()`가 보낸 값이고, `firebase_screen`·`firebase_screen_class`는 직전 `trackScreen` 결과입니다.
+
+> 상단 `디버그 기기` 카운터가 0으로 표시되어도 스트림에 데이터가 흐르면 수신은 정상입니다. 이 값만 보고 실패로 판단하지 마세요.
+
+#### Analytics — 화면 여정과 실시간 집계
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/04-realtime-events-and-screens.png"><img src="Docs/Screenshots/firebase/04-realtime-events-and-screens.png" alt="Firebase Realtime screens and events" width="900"></a>
+</p>
+
+Realtime의 `페이지 제목 및 화면 이름별 조회수`에 `FeatureLab`, `IntegrationScenarios`, `Cart`, `Checkout`, `ProductList`, `CheckoutCancelled`, `UIKitDemo`가 나타납니다. 자동 수집을 껐으므로 이 목록은 전부 `TraceKit.trackScreen` 호출에서 나온 것입니다. 같은 화면의 `이벤트 이름별 이벤트 수` 카드에서 `checkout_completed`와 `checkout_cancelled`가 시나리오 실행과 1:1로 대응하는지 확인합니다.
+
+#### Crashlytics — 타입별로 갈리는 non-fatal error
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/05-crashlytics-nonfatal-issues.png"><img src="Docs/Screenshots/firebase/05-crashlytics-nonfatal-issues.png" alt="Crashlytics non-fatal issues grouped by error type" width="900"></a>
+</p>
+
+`FeatureLabDemoError`와 `PaymentScenarioError`가 **별개 issue로 분리**됩니다. `FirebaseCrashlyticsTraceDestination`이 에러를 `NSError(domain:code:)`로 재합성하지 않고 원본 동적 타입 그대로 `record(error:)`에 넘기기 때문입니다. 재합성하면 domain과 code가 고정되어 모든 에러가 한두 개 issue로 뭉개집니다.
+
+목록을 보려면 `필터링 → 이벤트 유형`을 `심각하지 않음`으로 바꿔야 합니다. 기본값은 `비정상 종료`입니다.
+
+#### Crashlytics — breadcrumb과 커스텀 키
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/06-crashlytics-breadcrumb-logs.png"><img src="Docs/Screenshots/firebase/06-crashlytics-breadcrumb-logs.png" alt="Crashlytics logs and breadcrumbs" width="900"></a>
+  <a href="Docs/Screenshots/firebase/07-crashlytics-keys.png"><img src="Docs/Screenshots/firebase/07-crashlytics-keys.png" alt="Crashlytics custom keys" width="900"></a>
+</p>
+
+이슈 상세의 `로그 및 탐색경로`에는 에러 직전의 TraceKit 로그가 `[INFO] [카테고리] 메시지` 형태로 남고 Analytics 이벤트도 같은 목록에 섞여 표시됩니다. `키` 탭에는 `TraceError.metadata`(`flow`)와 어댑터가 붙인 진단 정보(`screen`, `trace_category`, `trace_context_id`, `trace_severity`, `nserror-domain`)가 들어갑니다.
+
+`trace_location`은 마스킹했습니다. 이 값의 출처는 `TraceKit`의 `#fileID` 기본 인자이며, 이전에는 `#file`을 써서 개발 머신의 절대 경로가 그대로 전송됐습니다.
+
+#### Crashlytics — 실제 crash와 dSYM
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/12b-crashlytics-fatal-stacktrace.png"><img src="Docs/Screenshots/firebase/12b-crashlytics-fatal-stacktrace.png" alt="Symbolicated crash stack trace" width="900"></a>
+</p>
+
+dSYM을 올린 뒤 같은 바이너리로 crash를 재현하면 프레임 1이 `CrashDemoViewModel.swift:178` / `CrashDemoViewModel.triggerRealCrash(contextID:)`로 심볼화됩니다. 이 줄이 `fatalError` 호출 지점입니다.
+
+Debug 빌드에서는 앱 코드가 `TraceKitDemo.debug.dylib`에 들어가므로 **issue 제목이 `__debug_main_executable_dylib_entry_point`(SIGTRAP)로 잡힙니다.** 함수 이름이 아니라고 심볼화 실패로 판단하지 말고 `스택 추적`의 프레임 1을 확인하세요.
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/13-crashlytics-dsym-status.png"><img src="Docs/Screenshots/firebase/13-crashlytics-dsym-status.png" alt="Crashlytics dSYM upload status" width="900"></a>
+</p>
+
+이 프로젝트의 기본 Debug 설정은 `DEBUG_INFORMATION_FORMAT=dwarf`라서 dSYM이 생성되지 않습니다. 검증 빌드에만 설정을 덮어쓰고 업로드하세요.
+
+```bash
+xcodebuild -workspace TraceKitDemo.xcworkspace -scheme TraceKitDemo \
+  -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -derivedDataPath <경로> DEBUG_INFORMATION_FORMAT=dwarf-with-dsym build
+
+./Tuist/.build/checkouts/firebase-ios-sdk/Crashlytics/upload-symbols \
+  -gsp Resources/GoogleService-Info.plist -p ios \
+  <경로>/Build/Products/Debug-iphonesimulator/TraceKitDemo.app.dSYM
+```
+
+Swift Debug 빌드의 dSYM에는 UUID가 두 개(앱 실행 파일과 debug dylib) 들어 있고 `upload-symbols`가 둘 다 올립니다. 실제 crash를 심볼화하는 쪽은 **debug dylib의 UUID**입니다. 캡처의 `누락(필수)` 5건은 dSYM 없이 `dwarf`로 빌드한 과거 바이너리라 되살릴 수 없습니다. crash를 먼저 내고 나중에 빌드하면 이렇게 됩니다.
+
+#### Performance — span이 실제 duration으로 기록되는지
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/14-performance-custom-traces.png"><img src="Docs/Screenshots/firebase/14-performance-custom-traces.png" alt="Firebase Performance custom traces" width="900"></a>
+</p>
+
+`커스텀 trace` 탭에서 `demo_checkout_success`(2.38초), `demo_checkout_cancellation`(2.14초), `demo_checkout_paymentFailure`(2.10초), `feature_lab_measure_failure`(22밀리초), `feature_lab_manual_span`(8밀리초)을 확인합니다.
+
+**duration이 0ms가 아닌 것이 이 캡처의 핵심입니다.** `FirebasePerformanceTraceDestination`은 `spanStarted`에서 native `Trace`를 열고 `spanEnded`에서 정확히 한 번 닫습니다. 완료 로그를 정규식으로 되짚어 `startTrace()` 직후 `stop()`을 부르는 구현은 항상 ~0ms를 기록합니다.
+
+#### Performance — 세 벤더로 나가는 전송
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/17-performance-network-requests.png"><img src="Docs/Screenshots/firebase/17-performance-network-requests.png" alt="Firebase Performance network requests" width="900"></a>
+</p>
+
+SDK가 자동 계측한 `네트워크 요청` 탭에 `app-analytics-services.com`, `firebaseremoteconfig.googleapis.com`, `crashlyticsreports-pa.googleapis.com`, `api.mixpanel.com`, `*.ingest.us.sentry.io`가 함께 나타납니다. 한 번의 TraceKit 호출이 세 벤더로 fan-out된다는 것을 앱 코드 없이 확인할 수 있습니다. Sentry DSN의 조직 ID는 마스킹했습니다.
+
+#### Remote Config
+
+<p align="center">
+  <a href="Docs/Screenshots/firebase/08-remoteconfig-parameters.png"><img src="Docs/Screenshots/firebase/08-remoteconfig-parameters.png" alt="Remote Config parameters" width="900"></a>
+</p>
+
+게시된 매개변수는 7개입니다. `FirebaseRemoteConfigProvider`가 읽는 `tracekit_rate_limit_per_minute`는 콘솔에 아직 등록되지 않아 항상 기준값으로 떨어집니다. 게시자 이름 열은 마스킹했습니다.
+
+`tracekit_enable_sanitizer`는 콘솔에 값이 있어도 **무시됩니다.** 개인정보 경계는 빌더에서 고정되며 원격으로 완화할 수 없습니다.
+
+### Sentry
+
+TraceKit의 **네 채널을 모두 받는 유일한 벤더**입니다. `SentryTraceDestination`이 `TraceLogDestination`·`TraceErrorDestination`·`TracePerformanceDestination`·`TraceUserContextDestination`을 함께 채택합니다.
+
+| 채널 | 호출하는 Sentry API |
+|---|---|
+| 로그 | `SentrySDK.addBreadcrumb` (`TraceLevel` → `SentryLevel` 매핑) |
+| 에러 | `SentrySDK.capture(error:)` + scope |
+| 성능 | `SentrySDK.startTransaction` → `finish(status:)` |
+| 사용자 | `SentrySDK.setUser` |
+
+#### Issues — 타입과 case까지 갈리는 그루핑
+
+<p align="center">
+  <a href="Docs/Screenshots/sentry/01-issue-list.png"><img src="Docs/Screenshots/sentry/01-issue-list.png" alt="Sentry issue list grouped by error type and case" width="900"></a>
+</p>
+
+`TraceKitDemo.UIKitDemoError`가 `generated (Code: 0)`과 `simulatedCrash (Code: 1)`로 **서로 다른 issue**가 됩니다. 같은 error 타입이라도 case가 다르면 갈립니다. Firebase Crashlytics는 타입 단위까지만 나뉘므로(`05-crashlytics-nonfatal-issues.png` 참고) 같은 신호를 두 벤더가 다른 입도로 묶는다는 것을 여기서 확인할 수 있습니다.
+
+목록의 성격을 구분해서 읽어야 합니다.
+
+| Issue | 출처 |
+|---|---|
+| `EXC_BREAKPOINT` — `CrashDemoViewModel.swift:178: Fatal error` | Crash Lab의 실제 `fatalError`. `Unhandled` |
+| `TraceKitDemo.FeatureLabDemoError` · `PaymentScenarioError` · `UIKitDemoError` | `SentryTraceDestination`이 보낸 TraceKit error |
+| `App Hanging` | **Sentry SDK 자체 감지.** adapter 산물이 아님 |
+
+adapter가 보낸 issue와 SDK가 스스로 감지한 issue를 섞어 읽지 않으려면 error type, category, `trace_context_id`를 함께 확인하세요.
+
+#### 이슈 상세 — 사용자 컨텍스트와 태그
+
+<p align="center">
+  <a href="Docs/Screenshots/sentry/02-issue-detail-user-and-tags.png"><img src="Docs/Screenshots/sentry/02-issue-detail-user-and-tags.png" alt="Sentry issue detail with user context and tags" width="900"></a>
+</p>
+
+이벤트 헤더의 `demo-user`가 `TraceKit.setUser(id:)` → `SentrySDK.setUser` 경로의 결과입니다. `device`·`os`·`release`·`environment` 분포와 `Jump to: Highlights / Stack Trace / Breadcrumbs / Trace / Tags / Context` 앵커도 함께 확인할 수 있습니다.
 
 [![Sentry adapter typed error and TraceKit breadcrumb](Docs/Screenshots/analytics-demo/03-sentry-adapter-breadcrumb.png)](Docs/Screenshots/analytics-demo/03-sentry-adapter-breadcrumb.png)
 
-위 화면은 `SentryTraceDestination`이 전달한 `FeatureLabDemoError.paymentDeclined` issue에서 직전 `Feature Lab INFO 로그`와 `action_id=logInfo` breadcrumb를 함께 확인한 결과입니다. SDK가 자체 감지한 issue와 adapter가 보낸 issue를 구분하려면 error type, category, `trace_context_id`를 함께 확인하세요.
+위 화면은 같은 issue의 breadcrumb에서 직전 `Feature Lab INFO 로그`와 `action_id=logInfo`를 확인한 결과입니다. Sentry SDK는 URLSession 요청도 자동으로 breadcrumb에 남기므로 목록에 HTTP 항목이 섞입니다. TraceKit 로그만 보려면 breadcrumb category로 걸러 보세요.
 
-- Issue: typed error·crash를 stack trace와 함께 조사
-- Breadcrumb: 오류 전후 로그 흐름 확인
-- Performance: 성공·실패·취소 transaction과 span 분석
-- User context: TraceKit의 정제된 식별 정보 연결
+#### Traces — span이 transaction으로
+
+<p align="center">
+  <a href="Docs/Screenshots/sentry/03-traces-spans.png"><img src="Docs/Screenshots/sentry/03-traces-spans.png" alt="Sentry traces showing TraceKit spans as transactions" width="900"></a>
+</p>
+
+`Explore → Traces`에서 TraceKit span이 transaction으로 들어온 것을 확인합니다.
+
+| Span | Sentry duration | Firebase Performance duration |
+|---|---|---|
+| `demo_checkout_success` | 2.38s | 2.38초 |
+| `demo_checkout_cancellation` | 2.04s | 2.14초 |
+| `demo_checkout_paymentFailure` | 2.03s | 2.10초 |
+| `feature_lab_manual_span` | 2.51ms | 8밀리초 |
+
+**같은 span이 두 벤더에서 비슷한 duration으로 잡힙니다.** 값이 완전히 같지 않은 것은 두 콘솔의 집계 구간과 표본이 다르기 때문이고, 어느 한쪽이 ~0ms로 붕괴하지 않는다는 것이 확인 대상입니다. 성공·실패·취소는 `finish(status:)`로 상태가 구분됩니다.
 
 ### Mixpanel
+
+제품 분석 담당입니다. `MixpanelTraceDestination`은 `TraceAnalyticsDestination`과 `TraceUserContextDestination`만 채택하므로 **로그와 에러는 Mixpanel로 가지 않습니다.**
+
+| 채널 | 호출하는 Mixpanel API |
+|---|---|
+| 이벤트 | `track(event:properties:)` |
+| 화면 | `track(event: "Screen Viewed", …)` |
+| 사용자 | `identify` · `people.set` · `people.unset` · `reset` |
+
+#### Events — 수신 확인과 속성
+
+<p align="center">
+  <a href="Docs/Screenshots/mixpanel/01-events-stream.png"><img src="Docs/Screenshots/mixpanel/01-events-stream.png" alt="Mixpanel event stream" width="900"></a>
+</p>
+
+`Data → Events`에서 `uikit_timeline_tap`, `uikit_alert_action`, `uikit_alert_presented`, `uikit_detail_tap`, `checkout_cancelled`, `Screen Viewed`가 시간순으로 들어옵니다. 이 화면이 앱 → TraceKit → adapter → Mixpanel 수집 API까지 연결됐는지 판정하는 첫 지점입니다.
+
+<p align="center">
+  <a href="Docs/Screenshots/mixpanel/02-event-properties.png"><img src="Docs/Screenshots/mixpanel/02-event-properties.png" alt="Mixpanel event custom properties" width="900"></a>
+</p>
+
+이벤트를 펼치고 `Your Properties` 탭을 보면 SDK 기본 property를 걷어내고 TraceKit이 보낸 값만 남습니다. `checkout_cancelled`의 `reason: user_cancelled`, `screen: CheckoutCancelled`가 그것입니다.
+
+#### 사용자 프로필 — identify와 people.set
+
+<p align="center">
+  <a href="Docs/Screenshots/mixpanel/03-user-profile-identity.png"><img src="Docs/Screenshots/mixpanel/03-user-profile-identity.png" alt="Mixpanel user profile with identity and profile properties" width="900"></a>
+</p>
+
+`Data → Users`의 프로필에서 Distinct ID가 `demo-user`이고 프로필 속성에 `plan: demo`가 붙은 것을 확인합니다. 앞의 것이 `identify`, 뒤의 것이 `people.set` 결과입니다. `allowedUserPropertyKeys`에 없는 키는 올라가지 않습니다.
+
+adapter는 계정 전환 시 `reset → identify`, logout 시 `reset` 순서를 보장합니다. 순서가 어긋나면 이전 사용자의 이벤트가 새 distinct ID에 붙습니다. IP 기반 위치는 이 캡처에서 마스킹했습니다.
+
+#### Live View 개요
 
 <p align="center">
   <a href="Docs/Screenshots/consoles/mixpanel-events.png"><img src="Docs/Screenshots/consoles/mixpanel-events.png" alt="Mixpanel Events" width="900"></a>
@@ -646,7 +856,7 @@ await TraceKit.setUser(id: nil)
 - 같은 `contextID`의 첫 화면에는 직전 화면이 없으므로 `Previous Screen`이 생략되는 것이 정상입니다.
 - 앱 구현을 확인할 때는 **Events 수신 → Insights 집계 → Flows 여정 → identity** 순서로 좁혀 갑니다.
 
-## 로그 전송 결과 비교
+## 5. 신호별 전송 결과 비교
 
 2026년 8월 26일 iPhone 17 Pro Simulator에서 Feature Lab의 `Info`를 실행하고, 이어서 `Typed Error`를 실행했습니다. 로그는 단독으로 외부 issue를 만들지 않으므로 뒤따르는 error와 함께 전송해야 Crashlytics와 Sentry에서 오류 직전 breadcrumb를 확인할 수 있습니다.
 
@@ -712,7 +922,7 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 
 > 문서에서는 세로형 앱 화면을 300px, 콘솔 화면을 최대 900px로 표시합니다. 이미지를 누르면 원본 크기로 확인할 수 있습니다.
 
-## Adapter 매핑
+## 6. Adapter 매핑
 
 | TraceKit semantic | Local | Firebase | Sentry | Mixpanel |
 |---|---|---|---|---|
@@ -735,7 +945,7 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 - Remote Config fetch가 실패하면 마지막 정상 설정을 유지합니다. 잘못된 sampling 값은 조용히 보정하지 말고 Core validation에서 거부되게 둡니다.
 - 외부 콘솔은 eventual consistency가 있으므로 반복 탭으로 데이터를 늘리지 말고 고유 `contextID`와 timestamp로 한 번의 실행을 추적합니다.
 
-## 개인정보와 배포 경계
+## 7. 개인정보와 배포 경계
 
 - sanitizer는 destination보다 먼저 실행됩니다.
 - Mixpanel의 IP 기반 City·Region·Country 추론은 초기화 직후 비활성화합니다. SDK 6.3.0은 생성자 옵션이 없어 이전 실행의 pending queue가 생성 중 먼저 flush되는 경우까지 `ip=0`을 보장하지 않습니다. 엄격한 no-IP 정책에는 proxy 또는 생성자 옵션을 지원하는 SDK가 필요합니다.
@@ -747,7 +957,7 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 - Release token은 기본적으로 비어 있어 명시적으로 설정하기 전에는 Mixpanel이 비활성화됩니다.
 - 배포 전 Xcode aggregate privacy report와 App Store Connect Privacy Nutrition Label에서 User ID, Device ID, Product Interaction 수집을 검토합니다.
 
-## 검증
+## 8. 검증
 
 ```bash
 # Core
@@ -766,7 +976,7 @@ xcodebuild test \
 
 빌드 로그를 자동화에서 수집할 때는 파일로 redirection하고 실패한 경우에만 `error:` 주변을 확인하세요.
 
-## 문제 해결
+## 9. 문제 해결
 
 | 증상 | 확인할 것 |
 |---|---|
