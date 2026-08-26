@@ -255,6 +255,74 @@ await TraceKitBuilder()
 
 iOS 전용 실제 구현과 콘솔 결과는 [TraceKitDemo 실사용 가이드](./Projects/TraceKitDemo/README.md), adapter 작성 원칙은 [외부 연동 가이드](./Documents/05-외부-연동.md)를 참고하세요.
 
+## 실전 도입 가이드
+
+TraceKitDemo를 Firebase, Sentry, Mixpanel에 연결해 검증하면서 확인한 권장 순서입니다. 외부 콘솔부터 보면 SDK 설정 문제와 TraceKit pipeline 문제를 구분하기 어렵기 때문에 로컬에서 바깥쪽으로 한 단계씩 확인합니다.
+
+1. `TracePrivacyPolicy`와 event/property allowlist를 먼저 확정합니다.
+2. 필요한 벤더 SDK를 앱의 Infrastructure 계층에서 초기화하고 adapter를 등록합니다.
+3. 앱 시작 지점에서 `buildAsShared()`를 한 번만 완료합니다.
+4. scene/session별 `TraceContextID`를 정하고 화면·이벤트·에러·span에 같은 값을 전달합니다.
+5. 로그인 성공, 계정 전환, logout 지점에 `setUser`를 연결합니다.
+6. 로컬 destination에서 signal과 metadata를 먼저 확인한 뒤 외부 콘솔을 확인합니다.
+7. crash를 재현하기 전에 해당 바이너리의 dSYM을 생성하고 사용하는 crash backend마다 업로드합니다.
+
+### 화면과 사용자 여정 연결
+
+`contextID`가 같아야 Core가 현재 화면과 `Previous Screen`을 같은 여정으로 연결할 수 있습니다. 논리적 화면 이름과 실제 UI 타입은 구분하세요. 하나의 SwiftUI 화면에서 checkout 단계를 시뮬레이션한다면 이름은 `ProductList`, `Cart`, `Checkout`으로 바꿀 수 있지만 `screenClass`는 실제 타입인 `CheckoutContainerView`로 유지합니다.
+
+```swift
+import UIKit
+
+func recordCheckout(in scene: UIWindowScene) async {
+    let contextID = TraceContextID(scene.session.persistentIdentifier)
+
+    await TraceKit.trackScreen(
+        "Checkout",
+        contextID: contextID,
+        screenClass: "CheckoutContainerView"
+    )
+
+    await TraceKit.track(
+        "checkout_completed",
+        contextID: contextID,
+        properties: [
+            "amount": .int(59_800),
+            "currency": .string("KRW"),
+        ]
+    )
+}
+```
+
+SwiftUI에서는 scene ID가 준비되기 전 첫 프레임에 화면을 보내지 마세요. `contextID == nil`이면 보류하고, 같은 ID에 대해 한 번만 보고해야 자동/수동 중복 집계를 피할 수 있습니다. iPad multi-window 앱은 scene 종료 시 `removeScreenContext(for:)`로 저장된 화면 컨텍스트도 정리합니다.
+
+### 시행착오로 확인한 주의사항
+
+| 주제 | 적용 규칙 |
+|---|---|
+| Adapter 상태 | “등록됨”은 설정 파일을 읽고 adapter를 연결했다는 뜻일 뿐입니다. 실제 수신은 로컬 signal → adapter 상태 → 외부 콘솔 순으로 확인합니다. |
+| 로그와 issue | Crashlytics와 Sentry의 log는 보통 breadcrumb입니다. 로그만으로 issue가 생기지 않으므로 검증할 때 같은 `contextID`의 `record(_:)` 또는 실제 crash를 뒤이어 발생시킵니다. |
+| 자동 계측 | Firebase 자동 화면 보고, Mixpanel automatic events, Sentry 자동 performance tracing을 TraceKit 수동 계측과 함께 켜지 않습니다. 한 벤더에서 같은 이벤트가 두 번 보이면 자동 수집과 중복 등록부터 확인합니다. |
+| 여러 벤더 fan-out | 같은 TraceKit event가 Firebase와 Mixpanel에 각각 한 번 보이는 것은 정상입니다. Crashlytics/Sentry는 장애 분석, Mixpanel은 제품 분석 용도이므로 결과 화면과 성공 기준이 다릅니다. |
+| Adapter 인스턴스 | 한 벤더가 여러 channel protocol을 구현하면 같은 인스턴스를 각 채널에 등록합니다. `identifier`는 벤더 제품 단위로 전역 고유해야 합니다. |
+| User identity | 이메일이나 마스킹된 값을 ID로 쓰지 않습니다. 로그인 성공 후 안정적인 내부 ID를 설정하고, 계정 전환은 새 ID를 전달하며, 모든 logout 경로에서 `TraceKit.setUser(id: nil)`을 호출합니다. |
+| 개인정보 | sanitizer를 켜도 허용된 원본 `Error`의 `NSError.userInfo`나 `localizedDescription`까지 정제되는 것은 아닙니다. error payload 자체에 PII를 넣지 않습니다. |
+| Remote Config | 최소 레벨·sampling·rate limit·destination 활성화만 운영 중 변경합니다. sanitizer, persistence, 사용자 식별자 허용 같은 개인정보 경계는 원격 설정으로 완화하지 않습니다. |
+| Destination 재활성화 | 사용자 컨텍스트 channel과 event channel에 같은 adapter를 등록해, 재활성화 후 최신 정제 user context가 다음 event보다 먼저 도달하게 합니다. |
+| Crash recovery | `CrashTracePreserver.recover()`는 첫 호출에서 marker와 snapshot을 소비합니다. 앱 시작 시 한 번만 복구하고 여러 화면이 필요하면 결과를 보관해 공유합니다. |
+
+### dSYM과 crash backend
+
+심볼 업로드 성공은 crash 수집 성공과 별개입니다. 실제 crash를 만들기 전에 다음을 확인하세요.
+
+- 배포 빌드는 `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`으로 생성합니다. Debug 바이너리로 검증하려면 해당 빌드에도 같은 설정을 명시합니다.
+- `xcrun dwarfdump --uuid`로 실행 바이너리와 dSYM의 UUID가 같은지 확인합니다.
+- Firebase Crashlytics 업로드와 Sentry symbol upload는 서로 대체되지 않습니다. 사용하는 backend마다 같은 빌드의 dSYM을 업로드합니다.
+- 업로드 후 반드시 같은 바이너리로 crash를 재현합니다. 다시 빌드하면 UUID가 바뀌므로 새 dSYM이 필요합니다.
+- 외부 콘솔의 처리 지연과 시간 필터를 고려하되, “등록됨” 또는 업로드 명령 성공만으로 symbolication 완료를 단정하지 않습니다.
+
+Crash snapshot 복구 방식은 [CrashTracePreserver 가이드](./Projects/TraceKit/Sources/Crash/CRASH_PRESERVER_GUIDE.md), 실제 dSYM 검증 순서는 [TraceKitDemo 문제 해결](./Projects/TraceKitDemo/README.md#dsym을-먼저-준비하는-이유)을 참고하세요.
+
 ## TraceKitDemo
 
 `Projects/TraceKitDemo`는 다음 흐름을 실제 화면에서 재현합니다.
@@ -263,7 +331,8 @@ iOS 전용 실제 구현과 콘솔 결과는 [TraceKitDemo 실사용 가이드](
 - 성공·실패·취소 통합 시나리오와 Timeline 상관관계
 - runtime configuration, Firebase Remote Config, 파일 로그, crash recovery
 - Firebase Analytics/Crashlytics/Performance, Sentry, Mixpanel adapter
-- Firebase·Sentry·Mixpanel 실제 콘솔 결과
+- Firebase·Sentry·Mixpanel 실제 콘솔 결과와 로그 breadcrumb 비교
+- [Mixpanel Insights 화면 조회수와 Flows 사용자 여정, 앱 구현 코드](./Projects/TraceKitDemo/README.md#mixpanel)
 
 [앱 전체 화면과 실행 방법 보기 →](./Projects/TraceKitDemo/README.md)
 
