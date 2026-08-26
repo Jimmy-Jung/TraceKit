@@ -26,6 +26,30 @@ enum RemoteConfigFetchState: Equatable, Sendable {
     case throttled
 }
 
+enum DemoExperimentVariant: String, Equatable, Sendable {
+    case baseline
+    case variantA = "variant_a"
+
+    init(remoteValue: String) {
+        self = Self(rawValue: remoteValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            ?? .baseline
+    }
+
+    var displayName: String {
+        switch self {
+        case .baseline: "Baseline"
+        case .variantA: "Variant A"
+        }
+    }
+
+    var callToActionTitle: String {
+        switch self {
+        case .baseline: "자세히 보기"
+        case .variantA: "지금 시작"
+        }
+    }
+}
+
 struct RemoteConfigSnapshot: Equatable, Sendable {
     let minLevel: TraceLevel
     let samplingRate: Double
@@ -33,6 +57,7 @@ struct RemoteConfigSnapshot: Equatable, Sendable {
     let isAnalyticsEnabled: Bool
     let isPerformanceEnabled: Bool
     let isSanitizerEnabled: Bool
+    let demoExperimentVariant: DemoExperimentVariant
     let valueSource: RemoteConfigValueSource
     let fetchState: RemoteConfigFetchState
     let lastFetchTime: Date?
@@ -50,6 +75,7 @@ struct RemoteConfigSnapshot: Equatable, Sendable {
 /// - `tracekit_rate_limit_per_minute`: 분당 전달 상한 (0이면 미적용)
 /// - `tracekit_enable_crashlytics` / `_analytics` / `_performance`: 벤더 슬롯 on/off
 /// - `tracekit_enable_sanitizer`: **표시 전용**. 원격으로 마스킹을 끌 수 없다(R-5).
+/// - `tracekit_demo_variant`: A/B Test 데모 variant (`baseline` / `variant_a`)
 actor FirebaseRemoteConfigManager {
     private let provider: FirebaseRemoteConfigProvider
 

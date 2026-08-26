@@ -36,6 +36,40 @@ struct RemoteConfigPresentationTests {
         #expect(RemoteConfigControlViewModel.FetchStatus.throttled.systemImage == "hourglass.circle.fill")
     }
 
+    @Test("A/B variant는 허용된 Remote Config 값만 사용한다")
+    func experimentVariantUsesAnAllowlist() {
+        #expect(DemoExperimentVariant(remoteValue: "baseline") == .baseline)
+        #expect(DemoExperimentVariant(remoteValue: "variant_a") == .variantA)
+        #expect(DemoExperimentVariant(remoteValue: " unexpected ") == .baseline)
+        #expect(DemoExperimentVariant.baseline.callToActionTitle == "자세히 보기")
+        #expect(DemoExperimentVariant.variantA.callToActionTitle == "지금 시작")
+    }
+
+    @Test("A/B 노출과 전환은 고정 이벤트 이름과 현재 variant를 사용한다")
+    func experimentSignalsUseStableNamesAndProperties() {
+        let snapshot = RemoteConfigSnapshot(
+            minLevel: .debug,
+            samplingRate: 1,
+            isCrashlyticsEnabled: true,
+            isAnalyticsEnabled: true,
+            isPerformanceEnabled: true,
+            isSanitizerEnabled: true,
+            demoExperimentVariant: .variantA,
+            valueSource: .remote,
+            fetchState: .success,
+            lastFetchTime: nil
+        )
+
+        let exposure = snapshot.demoExperimentSignal(for: .exposure)
+        let conversion = snapshot.demoExperimentSignal(for: .conversion)
+
+        #expect(exposure.name == "demo_experiment_exposure")
+        #expect(conversion.name == "demo_experiment_conversion")
+        #expect(exposure.properties["experiment_id"] == .string("remote_config_demo"))
+        #expect(exposure.properties["variant_id"] == .string("variant_a"))
+        #expect(conversion.properties == exposure.properties)
+    }
+
     @Test("Remote Config 화면은 활성값과 TraceKit 적용값을 구분하고 충분한 텍스트 대비를 유지한다")
     func systemHubExplainsActivatedValuesWithoutDependingOnColor() throws {
         let source = try sourceText(at: "Sources/Presentation/SystemHub/SystemHubView.swift")
@@ -84,6 +118,18 @@ struct RemoteConfigPresentationTests {
         #expect(viewModelSource.contains("guard !isFetching else { return }"))
         #expect(viewModelSource.contains("lastFetchStatus = FetchStatus(snapshot.fetchState)"))
         #expect(providerSource.contains("(\"tracekit_enable_analytics\", \"mixpanel.analytics\")"))
+    }
+
+    @Test("Remote Config 화면은 실험 variant와 노출·전환 액션을 제공한다")
+    func experimentControlsAreVisibleAndUseTheSceneContext() throws {
+        let providerSource = try sourceText(at: "Sources/Infrastructure/FirebaseRemoteConfigProvider.swift")
+        let viewSource = try sourceText(at: "Sources/Presentation/SystemHub/SystemHubView.swift")
+
+        #expect(providerSource.contains("\"tracekit_demo_variant\""))
+        #expect(viewSource.contains("Text(\"A/B Test\")"))
+        #expect(viewSource.contains("Text(\"노출 이벤트 전송\")"))
+        #expect(viewSource.contains("Text(\"전환 이벤트 전송\")"))
+        #expect(viewSource.contains("contextID: contextID"))
     }
 
     private func sourceText(at relativePath: String) throws -> String {

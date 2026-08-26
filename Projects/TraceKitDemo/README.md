@@ -191,6 +191,22 @@ await TraceKit.flush()
 
 Firebase fetch 상태, 값의 출처, sampling/rate limit, 활성 destination을 보여 줍니다. `tracekit_enable_analytics`는 `firebase.analytics`와 `mixpanel.analytics`를 함께 제어합니다. 비활성 중 사용자가 바뀌거나 logout되면 재활성화 시 최신 user context를 다음 이벤트보다 먼저 동기화합니다. 원격 값이 개인정보 경계를 느슨하게 만들 수는 없습니다.
 
+<p align="center">
+  <a href="Docs/Screenshots/analytics-demo/01-ab-test-app.png"><img src="Docs/Screenshots/analytics-demo/01-ab-test-app.png" alt="Remote Config A/B test variant and events" width="360"></a>
+</p>
+
+데모 A/B Test는 `tracekit_demo_variant`의 `baseline`·`variant_a`만 허용하며 알 수 없는 값은 안전하게 `baseline`으로 처리합니다. 앱이 난수를 만들어 variant를 배정하지 않습니다. 실제 실험에서는 Firebase가 Firebase Installation ID를 기준으로 배정하고, 앱은 활성화된 값을 읽어 노출·전환 signal에 같은 variant를 붙입니다.
+
+| 항목 | 값 |
+|---|---|
+| Parameter | `tracekit_demo_variant` |
+| 허용 variant | `baseline`, `variant_a` |
+| 노출 event | `demo_experiment_exposure` |
+| 전환 event | `demo_experiment_conversion` |
+| 공통 property | `experiment_id=remote_config_demo`, `variant_id=<활성 variant>` |
+
+현재 잠금된 Firebase iOS SDK는 11.15.0입니다. 이 README의 결정적 재현 경로는 Console에서 값을 게시한 뒤 앱의 `지금 Fetch`를 누르는 방식입니다. 실시간 listener가 있더라도 fetch cache, publish 여부, Installation 단위 배정 때문에 UI가 즉시 바뀐다고 가정하지 말고 fetch 상태와 값의 출처를 함께 확인하세요.
+
 #### Storage
 
 <p align="center">
@@ -462,5 +478,6 @@ xcodebuild test \
 | 이벤트가 두 번 보임 | Firebase 자동 화면 수집과 Mixpanel automatic events가 꺼져 있는지 확인 |
 | 다른 사용자의 event가 이어짐 | 모든 logout에서 `TraceKit.setUser(id: nil)`을 호출하는지 확인 |
 | `Previous Screen`이 비어 있음 | 화면과 뒤따르는 event가 같은 `contextID`를 사용했는지, context 준비 전에 화면을 전송하지 않았는지 확인 |
+| A/B Test 문구가 바뀌지 않음 | parameter 게시 여부, `지금 Fetch` 결과, 값의 출처, 허용값(`baseline`·`variant_a`)을 순서대로 확인 |
 
 더 자세한 adapter 작성 원칙은 [ADAPTER_GUIDE.md](Sources/Infrastructure/ADAPTER_GUIDE.md), Core 설계는 [TraceKit Architecture Review](../../Documents/TraceKit_Architecture_Review.md)를 참고하세요.

@@ -202,6 +202,7 @@ private struct RuntimeSettingsView: View {
 }
 
 private struct RemoteConfigStatusView: View {
+    @SwiftUI.Environment(\.traceContextID) private var contextID
     @ObservedObject var model: RemoteConfigControlViewModel
 
     var body: some View {
@@ -288,6 +289,49 @@ private struct RemoteConfigStatusView: View {
                         Text("Privacy")
                     } footer: {
                         Text("Remote sanitizer 값은 표시 전용이며 실제 마스킹을 끌 수 없습니다.")
+                    }
+
+                    Section {
+                        SystemKeyValueRow("활성 variant") {
+                            Text(config.demoExperimentVariant.displayName)
+                        }
+                        SystemKeyValueRow("CTA 문구") {
+                            Text(config.demoExperimentVariant.callToActionTitle)
+                        }
+
+                        Button {
+                            Task { await model.sendDemoExperiment(.exposure, contextID: contextID) }
+                        } label: {
+                            Label {
+                                Text("노출 이벤트 전송")
+                            } icon: {
+                                Image(systemName: "eye")
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+
+                        Button {
+                            Task { await model.sendDemoExperiment(.conversion, contextID: contextID) }
+                        } label: {
+                            Label {
+                                Text("전환 이벤트 전송")
+                            } icon: {
+                                Image(systemName: "checkmark.circle")
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+
+                        if let action = model.lastExperimentAction {
+                            SystemStatusLabel(
+                                title: action.confirmationText,
+                                icon: "clock.arrow.circlepath",
+                                tone: .informational
+                            )
+                        }
+                    } header: {
+                        Text("A/B Test")
+                    } footer: {
+                        Text("Firebase Console에서 tracekit_demo_variant를 실험 parameter로 사용하고, 값을 바꾼 뒤 지금 Fetch하세요. 결과 수신은 Analytics DebugView에서 확인합니다.")
                     }
                 }
 

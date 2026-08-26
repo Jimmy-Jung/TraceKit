@@ -11,6 +11,40 @@ extension RemoteConfigSnapshot {
     var samplingRatePercentage: String {
         String(format: "%.0f%%", samplingRate * 100)
     }
+
+    func demoExperimentSignal(for action: DemoExperimentAction) -> DemoExperimentSignal {
+        DemoExperimentSignal(
+            name: action.eventName,
+            properties: [
+                "experiment_id": .string("remote_config_demo"),
+                "variant_id": .string(demoExperimentVariant.rawValue),
+            ]
+        )
+    }
+}
+
+enum DemoExperimentAction: Equatable, Sendable {
+    case exposure
+    case conversion
+
+    var eventName: String {
+        switch self {
+        case .exposure: "demo_experiment_exposure"
+        case .conversion: "demo_experiment_conversion"
+        }
+    }
+
+    var confirmationText: String {
+        switch self {
+        case .exposure: "노출 이벤트 전송 요청됨"
+        case .conversion: "전환 이벤트 전송 요청됨"
+        }
+    }
+}
+
+struct DemoExperimentSignal: Equatable, Sendable {
+    let name: String
+    let properties: [String: TraceMetadataValue]
 }
 
 /// Remote Config Live Control ViewModel
@@ -25,6 +59,7 @@ final class RemoteConfigControlViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var isRealtimeEnabled: Bool = false
     @Published var isRemoteConfigAvailable: Bool = false
+    @Published var lastExperimentAction: DemoExperimentAction?
 
     // TraceKitSetup의 공유 인스턴스 사용
     private var remoteConfigManager: FirebaseRemoteConfigManager? {
@@ -146,6 +181,7 @@ final class RemoteConfigControlViewModel: ObservableObject {
             isAnalyticsEnabled: false,
             isPerformanceEnabled: false,
             isSanitizerEnabled: true,
+            demoExperimentVariant: .baseline,
             valueSource: .staticValue,
             fetchState: .notFetched,
             lastFetchTime: nil
@@ -165,16 +201,16 @@ final class RemoteConfigControlViewModel: ObservableObject {
         )
     }
 
-    /// A/B 테스트 시나리오
-    func demonstrateABTest() {
-        TraceLog.info(
-            "A/B 테스트 시나리오",
-            category: "RemoteConfig",
-            metadata: [
-                "scenario": .string("ab_test"),
-                "action": .string("Firebase Console에서 조건부 값을 설정하세요"),
-            ]
-        )
+    func sendDemoExperiment(
+        _ action: DemoExperimentAction,
+        contextID: TraceContextID?
+    ) async {
+        guard let currentConfig else { return }
+
+        let signal = currentConfig.demoExperimentSignal(for: action)
+        await TraceKit.track(signal.name, contextID: contextID, properties: signal.properties)
+        lastExperimentAction = action
+        AccessibilityNotification.Announcement(action.confirmationText).post()
     }
 
     /// 설정 변경 여부 확인
@@ -188,7 +224,8 @@ final class RemoteConfigControlViewModel: ObservableObject {
             previous.isCrashlyticsEnabled != current.isCrashlyticsEnabled ||
             previous.isAnalyticsEnabled != current.isAnalyticsEnabled ||
             previous.isPerformanceEnabled != current.isPerformanceEnabled ||
-            previous.isSanitizerEnabled != current.isSanitizerEnabled
+            previous.isSanitizerEnabled != current.isSanitizerEnabled ||
+            previous.demoExperimentVariant != current.demoExperimentVariant
     }
 
     /// 마지막 갱신 시간 표시

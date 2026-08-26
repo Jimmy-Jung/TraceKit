@@ -33,6 +33,7 @@ import TraceKit
 /// | `tracekit_enable_analytics` | Bool | `firebase.analytics`·`mixpanel.analytics` 활성/비활성 |
 /// | `tracekit_enable_performance` | Bool | `firebase.performance` 활성/비활성 |
 /// | `tracekit_enable_sanitizer` | Bool | **무시** — 개인정보 경계는 원격 완화 불가(R-5) |
+/// | `tracekit_demo_variant` | String | A/B Test 데모 표시값 |
 actor FirebaseRemoteConfigProvider: TraceConfigProvider {
     private static let displayedKeys = [
         "tracekit_min_level",
@@ -41,6 +42,7 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
         "tracekit_enable_analytics",
         "tracekit_enable_performance",
         "tracekit_enable_sanitizer",
+        "tracekit_demo_variant",
     ]
 
     private let remoteConfig: RemoteConfig
@@ -143,6 +145,9 @@ actor FirebaseRemoteConfigProvider: TraceConfigProvider {
             isAnalyticsEnabled: remoteConfig["tracekit_enable_analytics"].boolValue,
             isPerformanceEnabled: remoteConfig["tracekit_enable_performance"].boolValue,
             isSanitizerEnabled: remoteConfig["tracekit_enable_sanitizer"].boolValue,
+            demoExperimentVariant: DemoExperimentVariant(
+                remoteValue: remoteConfig["tracekit_demo_variant"].stringValue
+            ),
             valueSource: RemoteConfigValueSource.summarized(Self.displayedKeys.map(valueSource(for:))),
             fetchState: fetchState,
             lastFetchTime: remoteConfig.lastFetchTime
@@ -265,6 +270,7 @@ extension FirebaseRemoteConfigProvider {
             "tracekit_enable_analytics": true as NSObject,
             "tracekit_enable_performance": true as NSObject,
             "tracekit_enable_sanitizer": true as NSObject,
+            "tracekit_demo_variant": "baseline" as NSObject,
         ])
     }
 }
