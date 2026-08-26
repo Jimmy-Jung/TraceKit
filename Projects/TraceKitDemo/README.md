@@ -358,21 +358,65 @@ await TraceKit.flush()
 
 Firebase fetch 상태, 값의 출처, sampling/rate limit, 활성 destination을 보여 줍니다. `tracekit_enable_analytics`는 `firebase.analytics`와 `mixpanel.analytics`를 함께 제어합니다. 비활성 중 사용자가 바뀌거나 logout되면 재활성화 시 최신 user context를 다음 이벤트보다 먼저 동기화합니다. 원격 값이 개인정보 경계를 느슨하게 만들 수는 없습니다.
 
+#### Firebase Console의 실제 Remote Config A/B 실험
+
 <p align="center">
-  <a href="Docs/Screenshots/analytics-demo/01-ab-test-app.png"><img src="Docs/Screenshots/analytics-demo/01-ab-test-app.png" alt="Remote Config A/B test variant and events" width="360"></a>
+  <a href="Docs/Screenshots/analytics-demo/06-firebase-ab-experiment.png"><img src="Docs/Screenshots/analytics-demo/06-firebase-ab-experiment.png" alt="Firebase Remote Config에서 실행 중인 TraceKitDemo CTA A/B 실험" width="900"></a>
 </p>
 
-데모 A/B Test는 `tracekit_demo_variant`의 `baseline`·`variant_a`만 허용하며 알 수 없는 값은 안전하게 `baseline`으로 처리합니다. 앱이 난수를 만들어 variant를 배정하지 않습니다. 실제 실험에서는 Firebase가 Firebase Installation ID를 기준으로 배정하고, 앱은 활성화된 값을 읽어 노출·전환 signal에 같은 variant를 붙입니다.
+2026-08-26에 Firebase 프로젝트 `tracekit-a6648`에서 아래 실험을 실제로 시작했습니다. 실험을 시작하면서 Remote Config가 다시 게시되어 현재 구성은 **버전 14**입니다.
 
-| 항목 | 값 |
+| Console 항목 | 실제 설정 |
 |---|---|
+| 실험 이름 | `TraceKitDemo CTA A/B` |
+| 대상 앱/조건 | `com.tracekit.TraceKitDemo` / `TraceKitDemo iOS` |
 | Parameter | `tracekit_demo_variant` |
-| 허용 variant | `baseline`, `variant_a` |
+| 기준/변형 | `baseline` / `variant_a` |
+| 배분 | 대상 노출 100%, 기준·Variant A 50:50 |
+| 활성화 event | 없음 |
+| 기본 목표 | `demo_experiment_conversion` |
+| 상태 | 실행 중, 실험 데이터 수신 대기 중 |
+| 실행 기간 | 2026-08-26 ~ 2026-11-24(90일) |
+
+<p align="center">
+  <a href="Docs/Screenshots/analytics-demo/07-firebase-ab-app-result.png"><img src="Docs/Screenshots/analytics-demo/07-firebase-ab-app-result.png" alt="Firebase Remote Config에서 Baseline을 받은 TraceKitDemo" width="360"></a>
+</p>
+
+앱은 `시스템 → Remote Config → 지금 Fetch`에서 활성값과 출처를 확인합니다. 위 캡처는 실제 Remote 값으로 `Baseline`을 받은 뒤 전환 event 전송을 요청한 상태입니다. 앱이 난수로 variant를 정하지 않으며 Firebase가 Firebase Installation ID를 기준으로 배정합니다. 허용하지 않은 원격값은 앱에서 안전하게 `baseline`으로 처리합니다.
+
+| 앱 계측 항목 | 값 |
+|---|---|
 | 노출 event | `demo_experiment_exposure` |
 | 전환 event | `demo_experiment_conversion` |
 | 공통 property | `experiment_id=remote_config_demo`, `variant_id=<활성 variant>` |
 
-현재 잠금된 Firebase iOS SDK는 11.15.0입니다. 이 README의 결정적 재현 경로는 Console에서 값을 게시한 뒤 앱의 `지금 Fetch`를 누르는 방식입니다. 실시간 listener가 있더라도 fetch cache, publish 여부, Installation 단위 배정 때문에 UI가 즉시 바뀐다고 가정하지 말고 fetch 상태와 값의 출처를 함께 확인하세요.
+기능 화면에서는 Firebase SDK를 직접 호출하지 않고 TraceKit의 analytics 채널만 사용합니다.
+
+```swift
+let signal = currentConfig.demoExperimentSignal(for: action)
+
+await TraceKit.track(
+    signal.name,
+    contextID: contextID,
+    properties: signal.properties
+)
+```
+
+여기서 역할을 혼동하지 않아야 합니다.
+
+- Remote Config의 fetch/activate와 Firebase Installation ID가 **실험 배정**을 담당합니다. `variant_id` property가 배정을 결정하지 않습니다.
+- `demo_experiment_exposure`는 앱이 노출 시점을 명시적으로 남기는 제품 분석 event입니다. Firebase 실험 배정을 대신하지 않습니다.
+- `demo_experiment_conversion`은 Firebase A/B Testing의 기본 목표이므로 Analytics가 이 event를 수신해야 결과 표에 반영됩니다.
+- 앱의 “전송 요청됨”과 Timeline 항목은 TraceKit 호출 증거입니다. Firebase 수신 성공은 `-FIRDebugEnabled`로 실행한 Analytics DebugView 또는 실험 결과의 사용자 수로 별도 확인합니다.
+
+현재 콘솔은 실험을 시작했지만 아직 `실험 데이터 수신 대기 중`이고 사용자 수가 0입니다. 이번 시뮬레이터 실행에서는 Firebase adapter가 노출·전환 event를 받는 것까지 확인했지만 DebugView가 `디버그 기기 0`을 유지했으므로 Analytics 수신 성공이나 전환 집계를 주장하지 않습니다. Console 집계는 즉시 반영된다고 가정하지 말고 다음 순서로 검증하세요.
+
+1. Firebase Console의 `Remote Config → 매개변수`에서 구성 버전과 `tracekit_demo_variant` 게시 상태를 확인합니다.
+2. 앱에서 `지금 Fetch` 후 `최근 결과=성공`, `값 출처=Remote`, 활성 variant를 함께 확인합니다.
+3. `노출 이벤트 전송`과 `전환 이벤트 전송`을 실행하고 TraceKit Timeline에서 두 event와 `variant_id`를 확인합니다.
+4. Analytics DebugView에서 같은 두 event와 parameter가 보이는지 확인한 뒤, A/B Testing의 사용자 수와 목표 결과가 갱신되는지 확인합니다.
+
+현재 잠금된 Firebase iOS SDK는 11.15.0입니다. 실시간 listener가 있더라도 fetch cache, 게시 여부, Installation 단위 배정 때문에 UI가 즉시 바뀐다고 가정하지 마세요.
 
 #### Storage
 
