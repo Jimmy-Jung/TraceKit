@@ -143,3 +143,4 @@ Projects/TraceKitDemo/*.xcworkspace
 
 # Serena
 .serena/
+.gstack/
