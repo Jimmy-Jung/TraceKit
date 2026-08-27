@@ -49,6 +49,24 @@ enum TraceKitSetup {
     @MainActor
     private static var performanceDestination: FirebasePerformanceTraceDestination?
 
+    #if canImport(Mixpanel)
+        /// Mixpanel Feature Flags provider — 수동 갱신을 위해 유지한다.
+        @MainActor
+        private(set) static var mixpanelFlagsProvider: MixpanelFlagsConfigProvider?
+
+        /// 제어 평면을 Mixpanel Feature Flags로 쓸지 판정한다.
+        ///
+        /// 슬롯이 하나이므로 Firebase Remote Config와 동시에 쓸 수 없다.
+        /// Firebase가 구성되지 않았거나 `-TraceKitControlPlaneMixpanel`을 넘겼을 때만 쓴다.
+        @MainActor
+        static func usesMixpanelControlPlane(
+            firebaseReady: Bool,
+            arguments: [String] = ProcessInfo.processInfo.arguments
+        ) -> Bool {
+            arguments.contains("-TraceKitControlPlaneMixpanel") || !firebaseReady
+        }
+    #endif
+
     #if canImport(Sentry)
         /// Sentry 어댑터 — 크래시 슬롯 2번째 벤더 (DoD 2 추상화 검증)
         @MainActor
@@ -176,6 +194,15 @@ enum TraceKitSetup {
                 builder = builder
                     .addAnalyticsDestination(mixpanel)
                     .addUserContextDestination(mixpanel)
+
+                // ④-b 제어 평면 슬롯의 두 번째 구현. 슬롯은 하나뿐이므로 Firebase와 함께
+                //     쓸 수 없다. Firebase가 없거나 실행 인자로 지정했을 때만 이쪽을 쓴다.
+                if usesMixpanelControlPlane(firebaseReady: firebaseReady) {
+                    let provider = MixpanelFlagsConfigProvider()
+                    mixpanelFlagsProvider = provider
+                    builder = builder.withConfigProvider(provider)
+                    print("✅ [Mixpanel] 제어 평면 슬롯을 Feature Flags로 구성")
+                }
             }
         #endif
 
@@ -203,6 +230,13 @@ enum TraceKitSetup {
         #endif
 
         _ = await builder.buildAsShared()
+
+        // Mixpanel Feature Flags에는 realtime listener가 없다. 최초 1회는 직접 받아온다.
+        #if canImport(Mixpanel)
+            if let provider = mixpanelFlagsProvider {
+                await provider.refresh()
+            }
+        #endif
 
         // ⑤ 크래시 마커 — 명시적 옵트인. sigaction 체이닝으로 벤더 핸들러와 공존 (C-2)
         await TraceKit.installSignalHandlers()
@@ -319,7 +353,15 @@ enum TraceKitSetup {
                 return false
             }
 
-            let mixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: false)
+            // featureFlagsEnabled는 짧은 initialize 오버로드에 없다. 기본값이 false라
+            // options로 초기화해야 flags API가 원격 값을 받아온다.
+            let mixpanel = Mixpanel.initialize(
+                options: MixpanelOptions(
+                    token: token,
+                    trackAutomaticEvents: false,
+                    featureFlagsEnabled: true
+                )
+            )
             // 6.3.0에는 생성 시점 옵션이 없어 초기화 직후 적용한다. 이전 실행의 pending queue까지
             // 무조건 ip=0으로 보장해야 하는 제품은 proxy 또는 해당 옵션을 지원하는 SDK가 필요하다.
             mixpanel.useIPAddressForGeoLocation = false
