@@ -44,10 +44,11 @@ struct UIKitDemoTests {
     @Test("UIKit 화면 이동은 Previous Screen과 product event를 남긴다")
     func navigationBuildsScreenJourney() async {
         let (model, stream, _) = await makeSubject()
+        let contextID = model.contextID
 
-        await model.recordScreen(.root)
+        await report(.root, contextID: contextID)
         await model.recordDetailNavigation()
-        await model.recordScreen(.detail)
+        await report(.detail, contextID: contextID)
         await TraceKit.flush()
 
         let records = await stream.records
@@ -69,21 +70,66 @@ struct UIKitDemoTests {
         #expect(eventNames == ["uikit_detail_tap"])
     }
 
-    @Test("context가 늦게 준비되면 현재 UIKit 화면을 누락 없이 기록한다")
+    @Test("context가 늦게 준비되면 현재 UIKit 화면을 누락 없이 1회만 기록한다")
     func lateContextRecordsCurrentScreen() async {
-        let (model, stream, _) = await makeSubject(contextID: nil)
+        let (_, stream, _) = await makeSubject(contextID: nil)
+        let tracker = makeTracker(.detail, contextID: nil)
 
-        await model.recordScreen(.detail)
-        model.update(contextID: TraceContextID("late-uikit-context"))
-        await model.recordScreen(.detail)
-        await TraceKit.flush()
+        tracker.viewDidAppear()
+        await tracker.drain()
+        #expect(stream.records.isEmpty)
 
-        let screens = stream.records.compactMap { item -> TraceScreenView? in
-            guard case let .screenView(screen) = item.signal else { return nil }
-            return screen
-        }
+        tracker.update(contextID: TraceContextID("late-uikit-context"))
+        // 같은 값 재주입은 중복 보고를 만들지 않는다.
+        tracker.update(contextID: TraceContextID("late-uikit-context"))
+        await tracker.drain()
+
+        let screens = screenViews(in: stream.records)
         #expect(screens.map(\.name) == ["UIKitDemoDetail"])
         #expect(screens.first?.contextID == TraceContextID("late-uikit-context"))
+    }
+
+    @Test("사라지기 전에는 1회만, 다시 보이면 다시 보고한다")
+    func reappearanceIsReportedAgain() async {
+        let (model, stream, _) = await makeSubject()
+        let tracker = makeTracker(.root, contextID: model.contextID)
+
+        tracker.viewDidAppear()
+        // 같은 노출 중 contextID가 다시 주입돼도 중복 보고하지 않는다.
+        tracker.update(contextID: model.contextID)
+        await tracker.drain()
+        #expect(screenViews(in: stream.records).count == 1)
+
+        tracker.viewDidDisappear()
+        tracker.viewDidAppear()
+        await tracker.drain()
+
+        #expect(screenViews(in: stream.records).count == 2)
+    }
+
+    @Test("trackScreen은 프로브 자식 VC로 appearance를 자동 수신한다")
+    func probeForwardsAppearanceWithoutOverride() async {
+        let (model, stream, _) = await makeSubject()
+        let controller = UIKitDemoViewController(model: model, onShowTimeline: {})
+        let navigationController = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = navigationController
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        // viewDidLoad에서 프로브가 심겼는지 — override 없이 설치되는지가 핵심이다.
+        #expect(controller.screenTracker != nil)
+        #expect(controller.children.count == 1)
+
+        // appearance 전달은 UIKit 컨테이너 전이라 runloop을 한 번 돌려야 관측된다.
+        // 이 테스트는 app host에서 돌아 호스트 앱 화면도 같은 스트림에 섞인다 —
+        // 전체 일치가 아니라 이 화면이 들어왔는지로 판정한다.
+        await waitUntil { reportedUIKitDemoScreen(in: stream.records) != nil }
+
+        let reported = reportedUIKitDemoScreen(in: stream.records)
+        #expect(reported?.screenClass == "UIKitDemoViewController")
+        #expect(reported?.contextID == model.contextID)
+        window.isHidden = true
     }
 
     @Test("Alert와 typed error는 breadcrumb, product event, error 순서로 기록한다")
@@ -214,11 +260,64 @@ struct UIKitDemoTests {
         return (model, stream, crashHandler)
     }
 
+    /// 프로덕션과 같은 경로로 트래커를 만든다 — 프로브 없이 상태 기계만 검증할 때 쓴다.
+    private func makeTracker(
+        _ screen: UIKitDemoScreen,
+        contextID: TraceContextID?
+    ) -> ScreenTracker {
+        ScreenTracker(
+            name: screen.name,
+            contextID: contextID,
+            screenClass: screen.screenClass,
+            isSensitive: false,
+            properties: ["implementation": .string("uikit")]
+        )
+    }
+
+    /// 트래커를 만들어 1회 노출을 보고하고 전송 완료까지 기다린다.
+    private func report(_ screen: UIKitDemoScreen, contextID: TraceContextID?) async {
+        let tracker = makeTracker(screen, contextID: contextID)
+        tracker.viewDidAppear()
+        await tracker.drain()
+    }
+
+    /// `body`가 true가 될 때까지 runloop을 돌린다. 타임아웃이면 그대로 반환해 #expect가 실패를 알린다.
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        _ body: () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !body(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func reportedUIKitDemoScreen(
+        in records: [TraceTimelineItem]
+    ) -> TraceScreenView? {
+        screenViews(in: records).first { $0.name == UIKitDemoScreen.root.name }
+    }
+
+    private func screenViews(in records: [TraceTimelineItem]) -> [TraceScreenView] {
+        records.compactMap { item -> TraceScreenView? in
+            guard case let .screenView(screen) = item.signal else { return nil }
+            return screen
+        }
+    }
+
     private func eventNames(in records: [TraceTimelineItem]) -> [String] {
         records.compactMap { item -> String? in
             guard case let .event(event) = item.signal else { return nil }
             return event.name
         }
+    }
+}
+
+private extension ScreenTracker {
+    /// 진행 중인 보고 Task와 destination 큐를 모두 비운다.
+    func drain() async {
+        await pendingReport?.value
+        await TraceKit.flush()
     }
 }
 

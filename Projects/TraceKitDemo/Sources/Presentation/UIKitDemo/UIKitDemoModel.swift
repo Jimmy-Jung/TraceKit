@@ -61,11 +61,7 @@ extension CrashDemoViewModel: UIKitDemoCrashHandling {}
 final class UIKitDemoModel {
     private(set) var isCrashArmed = false
 
-    var hasContextID: Bool {
-        contextID != nil
-    }
-
-    private var contextID: TraceContextID?
+    private(set) var contextID: TraceContextID?
     private let crashHandler: any UIKitDemoCrashHandling
 
     init(
@@ -78,16 +74,6 @@ final class UIKitDemoModel {
 
     func update(contextID: TraceContextID?) {
         self.contextID = contextID
-    }
-
-    func recordScreen(_ screen: UIKitDemoScreen) async {
-        guard let contextID else { return }
-        await TraceKit.trackScreen(
-            screen.name,
-            contextID: contextID,
-            screenClass: screen.screenClass,
-            properties: ["implementation": .string("uikit")]
-        )
     }
 
     func submitInput(_ input: String) async -> UIKitDemoInputResult {

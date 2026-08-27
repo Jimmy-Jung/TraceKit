@@ -42,8 +42,7 @@ struct UIKitDemoView: UIViewControllerRepresentable {
             contextID: contextID,
             onShowTimeline: onShowTimeline
         )
-        (navigationController.topViewController as? UIKitDemoDetailViewController)?
-            .contextDidUpdate()
+        navigationController.updateTrackedScreenContextID(contextID)
     }
 }
 
@@ -53,9 +52,6 @@ final class UIKitDemoViewController: UIViewController, UITextFieldDelegate {
 
     private let model: UIKitDemoModel
     private var onShowTimeline: () -> Void
-    private var isVisible = false
-    private var appearanceGeneration = 0
-    private var recordedAppearanceGeneration: Int?
 
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -88,18 +84,7 @@ final class UIKitDemoViewController: UIViewController, UITextFieldDelegate {
         configureConstraints()
         updateInputState()
         updateCrashState()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        isVisible = true
-        appearanceGeneration += 1
-        recordCurrentAppearanceIfNeeded()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        isVisible = false
+        trackScreen(.root, contextID: model.contextID)
     }
 
     func update(
@@ -108,7 +93,6 @@ final class UIKitDemoViewController: UIViewController, UITextFieldDelegate {
     ) {
         model.update(contextID: contextID)
         self.onShowTimeline = onShowTimeline
-        recordCurrentAppearanceIfNeeded()
     }
 
     func requestTimeline() async {
@@ -419,17 +403,6 @@ final class UIKitDemoViewController: UIViewController, UITextFieldDelegate {
         realCrashButton.isEnabled = model.isCrashArmed
     }
 
-    private func recordCurrentAppearanceIfNeeded() {
-        guard isVisible,
-              model.hasContextID,
-              recordedAppearanceGeneration != appearanceGeneration
-        else {
-            return
-        }
-        recordedAppearanceGeneration = appearanceGeneration
-        Task { await model.recordScreen(.root) }
-    }
-
     private func submitInput() {
         let input = inputField.text ?? ""
         inputField.resignFirstResponder()
@@ -556,9 +529,6 @@ final class UIKitDemoViewController: UIViewController, UITextFieldDelegate {
 @MainActor
 final class UIKitDemoDetailViewController: UIViewController {
     private let model: UIKitDemoModel
-    private var isVisible = false
-    private var appearanceGeneration = 0
-    private var recordedAppearanceGeneration: Int?
 
     init(model: UIKitDemoModel) {
         self.model = model
@@ -572,6 +542,7 @@ final class UIKitDemoDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        trackScreen(.detail, contextID: model.contextID)
         title = "UIKit 상세"
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = .systemBackground
@@ -632,31 +603,19 @@ final class UIKitDemoDetailViewController: UIViewController {
         ])
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        isVisible = true
-        appearanceGeneration += 1
-        recordCurrentAppearanceIfNeeded()
-    }
+}
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        isVisible = false
-    }
-
-    func contextDidUpdate() {
-        recordCurrentAppearanceIfNeeded()
-    }
-
-    private func recordCurrentAppearanceIfNeeded() {
-        guard isVisible,
-              model.hasContextID,
-              recordedAppearanceGeneration != appearanceGeneration
-        else {
-            return
-        }
-        recordedAppearanceGeneration = appearanceGeneration
-        Task { await model.recordScreen(.detail) }
+/// ``UIKitDemoScreen``에 담긴 이름·클래스를 그대로 화면 트래커에 넘기는 어댑터
+///
+/// 두 VC가 같은 3개 인자를 반복하지 않게 한다.
+private extension UIViewController {
+    func trackScreen(_ screen: UIKitDemoScreen, contextID: TraceContextID?) {
+        trackScreen(
+            screen.name,
+            contextID: contextID,
+            screenClass: screen.screenClass,
+            properties: ["implementation": .string("uikit")]
+        )
     }
 }
 
