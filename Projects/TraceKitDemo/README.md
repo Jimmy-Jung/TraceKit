@@ -11,11 +11,12 @@ TraceKit의 로그, 에러, 분석, 성능, 사용자 컨텍스트, 진단 채�
 | 절 | 내용 |
 |---|---|
 | [한눈에 보기](#한눈에-보기) | 신호 흐름과 화면-콘솔 대응표 |
+| [먼저 알아 둘 용어](#먼저-알아-둘-용어) | signal · channel · destination · adapter · Timeline · `contextID` · span · sanitizer · 제어 평면 |
 | [1. 실행 준비](#1-실행-준비) | 요구사항, 프로젝트 생성, 외부 서비스 설정 |
 | [2. 검증 순서](#2-검증-순서) | 한 경계씩 통과시키는 순서와 dSYM 준비 |
-| [3. 앱 화면](#3-앱-화면) | Feature Lab · Live Timeline · Scenarios · UIKit · System Hub |
+| [3. 앱 화면](#3-앱-화면) | [Feature Lab](#31-feature-lab) · [Live Timeline](#32-live-timeline) · [Scenarios](#33-integration-scenarios) · [UIKit](#34-uikit-interaction-demo) · [System Hub](#35-system-hub) |
 | [4. 벤더 콘솔에서 확인하기](#4-벤더-콘솔에서-확인하기) | [Firebase](#firebase) · [Sentry](#sentry) · [Mixpanel](#mixpanel) |
-| [5. 신호별 전송 결과 비교](#5-신호별-전송-결과-비교) | 같은 신호가 벤더별로 어디까지 도달하는지 |
+| [5. 신호별 전송 결과 비교](#5-신호별-전송-결과-비교) | 로그 한 건이 [Timeline](#51-timeline--로컬-수신) · [Sentry·Crashlytics](#52-sentry와-crashlytics--breadcrumb로만-남는다) · [Mixpanel](#53-mixpanel--아예-받지-않는다)에서 각각 어떻게 보이는지 |
 | [6. Adapter 매핑](#6-adapter-매핑) | 채널 ↔ 벤더 API 대응 |
 | [7. 개인정보와 배포 경계](#7-개인정보와-배포-경계) | 마스킹·식별자·persistence 경계 |
 | [8. 검증](#8-검증) | 테스트 실행 |
@@ -23,7 +24,7 @@ TraceKit의 로그, 에러, 분석, 성능, 사용자 컨텍스트, 진단 채�
 
 ### 캡처 위치
 
-이미지는 목적별로 폴더를 나눠 둡니다. 모든 이미지는 눌러서 원본 크기로 볼 수 있습니다.
+이미지는 목적별로 폴더를 나눠 둡니다. 세로형 앱 화면은 300px, 콘솔 화면은 최대 900px로 줄여 실었습니다. 어느 이미지든 눌러서 원본 크기로 볼 수 있습니다.
 
 | 폴더 | 담는 것 |
 |---|---|
@@ -32,7 +33,7 @@ TraceKit의 로그, 에러, 분석, 성능, 사용자 컨텍스트, 진단 채�
 | `Docs/Screenshots/sentry/` | Sentry |
 | `Docs/Screenshots/mixpanel/` | Mixpanel |
 | `Docs/Screenshots/consoles/` | 초기에 찍은 벤더 콘솔 개요 |
-| `Docs/Screenshots/analytics-demo/` | 분석·A/B 흐름을 앱과 콘솔에 걸쳐 추적한 결과 |
+| `Docs/Screenshots/analytics-demo/` | A/B 실험과 화면 여정을 앱·콘솔에 걸쳐 추적한 결과 |
 | `Docs/Screenshots/log-flow/` | 로그 한 건이 벤더별로 어디까지 가는지 |
 | `Docs/Screenshots/uikit-demo/` | UIKit 상호작용 흐름 |
 
@@ -57,6 +58,24 @@ Feature Lab / Scenarios / UIKit
 | 입력, navigation, alert, error, crash | UIKit | Timeline, Firebase Analytics·Crashlytics, Sentry, Mixpanel |
 | 로컬 수신 결과와 metadata | Timeline | 외부 콘솔을 열지 않아도 즉시 검증 |
 | 런타임 정책, Remote Config, 파일, 크래시, adapter 상태 | System Hub | 운영 제어와 장애 복구 경계 |
+
+### 먼저 알아 둘 용어
+
+이 문서 전체에서 아래 일곱 개 단어를 계속 씁니다.
+
+| 용어 | 뜻 |
+|---|---|
+| **signal** | 앱이 TraceKit에 넘기는 한 건의 기록. 로그 한 줄, 에러 하나, 이벤트 하나가 각각 signal이다 |
+| **channel** | signal의 종류. 로그 · 에러 · 분석(이벤트와 화면) · 성능 · 사용자 컨텍스트 · 진단 여섯 가지 |
+| **destination** | signal을 실제로 받아 내보내는 구현체. `OSLog`, 파일, 화면 안 Timeline이 로컬 destination이다 |
+| **adapter** | 벤더 SDK로 변환하는 destination. `FirebaseAnalyticsTraceDestination`처럼 데모 앱 안에만 있다 |
+| **Timeline** | 앱 안의 Live Timeline 화면. 모든 channel을 한 목록으로 모아 보여준다. 외부 콘솔을 열지 않고도 pipeline 입력이 정상인지 판별하는 곳 |
+| **`contextID`** | 한 흐름을 묶어 주는 상관관계 ID. 같은 화면에서 나온 화면·로그·이벤트·span에 같은 값이 붙어 흩어진 signal을 하나로 잇는다 |
+| **span** | 시작과 끝이 있는 측정 구간. `TraceKit.measure`나 `startSpan`/`endSpan`으로 만든다 |
+| **sanitizer** | 이메일·카드번호처럼 민감한 문자열을 마스킹하는 단계. destination보다 **먼저** 돌기 때문에 어떤 벤더도 원본을 못 본다 |
+| **제어 평면** | 앱을 다시 배포하지 않고 로그 레벨·sampling·벤더 on/off를 바꾸는 경로. signal이 나가는 길(데이터 평면)과 반대 방향이다. TraceKit에서는 `TraceConfigProvider` 슬롯 하나가 이 역할을 맡는다 |
+
+Core `TraceKit`은 벤더 SDK를 전혀 모릅니다. 기능 코드는 `TraceKit` API만 부르고, 벤더로 보내는 일은 adapter가 혼자 합니다. 그래서 벤더를 갈아 끼워도 기능 코드는 바뀌지 않습니다.
 
 ## 1. 실행 준비
 
@@ -98,17 +117,17 @@ Release token은 배포용 Mixpanel 프로젝트를 준비한 뒤에만 입력�
 
 ## 2. 검증 순서
 
-외부 콘솔의 처리 지연 때문에 처음부터 Firebase·Sentry·Mixpanel만 보면 원인을 잘못 짚기 쉽습니다. 다음 순서로 한 경계를 통과할 때마다 증거를 확인하세요.
+벤더 콘솔은 데이터가 늦게 반영됩니다. Firebase·Sentry·Mixpanel부터 열어 보면 앱이 잘못 보낸 것인지 콘솔이 아직 안 그린 것인지 구분할 수 없습니다. 경계를 하나씩 통과시키면서 증거를 확보하세요.
 
-1. 외부 설정 파일 없이 실행해 Timeline에서 원하는 signal과 metadata가 생성되는지 확인합니다.
-2. 한 번에 한 벤더 설정만 추가하고 Adapters & Diagnostics에서 등록 상태를 확인합니다.
-3. 같은 `contextID`로 화면 → 로그 → event/error → span 종료를 전송합니다.
-4. Timeline에서 순서, 화면, metadata, correlation ID를 먼저 확인합니다.
-5. error/crash 검증 전에는 해당 빌드의 dSYM을 생성하고 backend별로 업로드합니다.
-6. 같은 바이너리로 signal을 다시 발생시킨 뒤 각 외부 콘솔의 시간 범위와 필터를 확인합니다.
-7. Remote Config는 기본값 → fetch 상태 → 값의 출처 → 실제 TraceKit 적용 결과 순으로 확인합니다.
+1. 벤더 설정 파일을 전부 빼고 실행합니다. Timeline에 원하는 signal과 metadata가 뜨면 앱 코드와 pipeline은 정상입니다.
+2. 벤더를 하나만 추가합니다. System Hub의 **Adapters & Diagnostics** 화면에서 그 adapter가 등록됐는지 봅니다.
+3. 같은 `contextID`로 화면 → 로그 → 이벤트·에러 → span 종료를 순서대로 발생시킵니다.
+4. Timeline에서 순서, 화면 이름, metadata, `contextID`가 맞는지 확인합니다. 여기까지가 콘솔을 열기 전에 끝낼 일입니다.
+5. 에러와 crash를 검증하려면 먼저 그 빌드의 dSYM을 만들어 backend마다 올립니다.
+6. 같은 바이너리로 signal을 다시 발생시킵니다. 그다음 각 콘솔의 조회 기간과 필터를 확인합니다.
+7. Remote Config는 기본값 → fetch 상태 → 값의 출처 → TraceKit 적용 결과 순으로 봅니다.
 
-“등록됨”은 adapter가 builder에 연결됐다는 뜻이고, “업로드 성공”은 symbol 파일을 backend가 받았다는 뜻입니다. 둘 다 event 수신이나 symbolication 완료를 보장하지 않으므로 실제 issue/event까지 확인해야 합니다.
+용어를 정확히 구분해야 합니다. **“등록됨”은 adapter가 builder에 연결됐다는 뜻**이고, **“업로드 성공”은 symbol 파일이 backend에 도착했다는 뜻**입니다. 둘 다 벤더가 데이터를 받았다는 보장은 아닙니다. 실제 issue와 event까지 눈으로 확인하세요.
 
 ### dSYM을 먼저 준비하는 이유
 
@@ -135,7 +154,7 @@ Crashlytics 업로드 성공은 Sentry 업로드 성공이 아닙니다. 사용�
 
 > 세로형 화면은 문서 가독성을 위해 축소했습니다. 이미지를 누르면 원본 크기로 볼 수 있습니다.
 
-### 1. Feature Lab
+### 3.1 Feature Lab
 
 <p align="center">
   <a href="Docs/Screenshots/app/01-feature-lab.png"><img src="Docs/Screenshots/app/01-feature-lab.png" alt="Feature Lab" width="360"></a>
@@ -169,7 +188,7 @@ await TraceKit.setUser(id: nil)
 
 데모에는 실제 회원가입 저장 흐름이 없으므로 가짜 `sign_up_completed` 이벤트를 만들지 않습니다. 제품 앱에서는 사용자 레코드 생성이 성공한 뒤 `identify → people.set → sign_up_completed` 순서로 연결하세요.
 
-### 2. Live Timeline
+### 3.2 Live Timeline
 
 <p align="center">
   <a href="Docs/Screenshots/app/02-live-timeline.png"><img src="Docs/Screenshots/app/02-live-timeline.png" alt="Live Timeline" width="360"></a>
@@ -193,7 +212,7 @@ FeatureLabView()
     )
 ```
 
-### 3. Integration Scenarios
+### 3.3 Integration Scenarios
 
 <p align="center">
   <a href="Docs/Screenshots/app/04-integration-scenarios.png"><img src="Docs/Screenshots/app/04-integration-scenarios.png" alt="Integration Scenarios" width="360"></a>
@@ -222,7 +241,7 @@ await TraceKit.endSpan(span, status: .success)
 
 `ProductList → Cart → Checkout → OrderComplete·PaymentError·CheckoutCancelled → IntegrationScenarios`를 모두 같은 `contextID`로 기록하면 `Previous Screen`이 한 여정으로 이어집니다. 화면 이름은 분석용 semantic 이름이지만 실제 SwiftUI 타입은 계속 `IntegrationScenariosView`이므로 `screenClass`도 그 값을 유지합니다. 분석 단계를 표현하려고 존재하지 않는 Swift 타입 이름을 만들지 마세요.
 
-### 4. UIKit Interaction Demo
+### 3.4 UIKit Interaction Demo
 
 <p align="center">
   <a href="Docs/Screenshots/uikit-demo/01-uikit-demo-input.png"><img src="Docs/Screenshots/uikit-demo/01-uikit-demo-input.png" alt="UIKit demo input and actions" width="280"></a>
@@ -353,7 +372,7 @@ Firebase Analytics와 Mixpanel은 앞의 `TraceKit.track`을 제품 event로 받
 
 실제 crash는 switch를 켠 뒤 destructive alert에서 다시 확인해야만 실행됩니다. 먼저 같은 빌드의 dSYM을 Firebase와 Sentry에 각각 업로드하세요. `TraceKit.flush()`는 TraceKit lane을 비우지만 Firebase Analytics·Mixpanel SDK 내부 network queue의 전송 완료를 보장하지 않으므로 `uikit_crash_requested`의 콘솔 도착을 실제 crash 성공 판정으로 사용하지 않습니다. 제품 분석의 결정적 검증은 앱이 종료되지 않는 `uikit_crash_simulated`, 실제 crash 판정은 Crashlytics·Sentry의 심볼화된 issue를 사용합니다.
 
-### 5. System Hub
+### 3.5 System Hub
 
 <p align="center">
   <a href="Docs/Screenshots/app/05-system-hub.png"><img src="Docs/Screenshots/app/05-system-hub.png" alt="System Hub" width="360"></a>
@@ -484,7 +503,7 @@ bounded file destination이 만든 파일을 조회하고 원문 보기, 공유,
 | 이벤트·화면 | Analytics | 라우팅하지 않음 | Events · Insights · Flows |
 | 성능 | Performance 커스텀 trace | Traces transaction | 라우팅하지 않음 |
 | 사용자 | Crashlytics 사용자 ID·키 | Issue user context | Users 프로필 |
-| 원격 설정 | Remote Config · A/B Testing | 없음 | 없음 |
+| 제어 평면 | Remote Config · A/B Testing | 없음 | Feature Flags |
 
 TraceKit 호출 한 번이 여러 벤더로 나가는 것은 의도한 fan-out입니다. **한 벤더 안에서 같은 신호가 두 번 보이면** 자동 수집이나 중복 adapter 등록을 먼저 확인하세요.
 
@@ -585,7 +604,7 @@ Swift Debug 빌드의 dSYM에는 UUID가 두 개(앱 실행 파일과 debug dyli
 
 SDK가 자동 계측한 `네트워크 요청` 탭에 `app-analytics-services.com`, `firebaseremoteconfig.googleapis.com`, `crashlyticsreports-pa.googleapis.com`, `api.mixpanel.com`, `*.ingest.us.sentry.io`가 함께 나타납니다. 한 번의 TraceKit 호출이 세 벤더로 fan-out된다는 것을 앱 코드 없이 확인할 수 있습니다. Sentry DSN의 조직 ID는 마스킹했습니다.
 
-#### Remote Config
+#### Remote Config — 게시한 매개변수
 
 <p align="center">
   <a href="Docs/Screenshots/firebase/08-remoteconfig-parameters.png"><img src="Docs/Screenshots/firebase/08-remoteconfig-parameters.png" alt="Remote Config parameters" width="900"></a>
@@ -663,6 +682,8 @@ adapter가 보낸 issue와 SDK가 스스로 감지한 issue를 섞어 읽지 않
 | 화면 | `track(event: "Screen Viewed", …)` |
 | 사용자 | `identify` · `people.set` · `people.unset` · `reset` |
 
+데이터 평면은 여기까지입니다. Mixpanel은 제어 평면도 제공하는데, 그쪽은 destination이 아니라 [Feature Flags](#feature-flags--제어-평면-슬롯의-두-번째-구현) 절에서 다룹니다.
+
 #### Events — 수신 확인과 속성
 
 <p align="center">
@@ -738,24 +759,30 @@ builder = builder
 
 `feature_lab_action_tap`을 누른 뒤 Live View에서 event 이름, `element_id=analytics_event`, `element_type=button`, 올바른 distinct ID를 확인합니다. 이 문서의 콘솔 화면은 실제 수신된 event를 기준으로 합니다.
 
+아래 네 절은 콘솔에서 같은 결과를 직접 재현하는 절차입니다. 앞의 캡처가 어떤 설정에서 나온 것인지 확인할 때 보세요.
+
 #### 1. 원시 이벤트 수신 확인: Events
 
-먼저 **Data → Events**에서 `Screen Viewed`가 들어오는지 확인합니다. 이 단계는 앱 → TraceKit → Mixpanel adapter → Mixpanel 수집 API가 연결됐는지 확인하는 곳입니다. 이벤트가 없다면 Insights나 Flows 설정을 바꾸기 전에 Timeline, Adapters & Diagnostics, Remote Config의 `mixpanel.analytics` 활성 상태를 먼저 확인하세요.
+**Data → Events**에서 `Screen Viewed`가 들어오는지부터 봅니다([앞의 캡처](#events--수신-확인과-속성)). 앱 → TraceKit → adapter → Mixpanel 수집 API가 이어졌는지 판정하는 단계입니다.
+
+이벤트가 없으면 Insights나 Flows 설정을 만지지 마세요. Timeline, Adapters & Diagnostics, Remote Config의 `mixpanel.analytics` 활성 상태를 먼저 확인해야 합니다.
 
 #### 2. 화면별 열람 횟수: Insights
 
 <p align="center">
-  <a href="Docs/Screenshots/analytics-demo/04-mixpanel-screen-view-counts.png"><img src="Docs/Screenshots/analytics-demo/04-mixpanel-screen-view-counts.png" alt="Mixpanel Insights screen view counts by Screen Name" width="900"></a>
+  <a href="Docs/Screenshots/mixpanel/04-insights-screen-views.png"><img src="Docs/Screenshots/mixpanel/04-insights-screen-views.png" alt="Mixpanel Insights screen view counts by Screen Name" width="900"></a>
 </p>
 
-웹 콘솔에서 다음과 같이 설정합니다.
+화면 12개가 모두 잡혔습니다. `FeatureLab` 54건이 가장 많고, `Cart`·`Checkout`·`ProductList`가 나란히 9건입니다. 세 화면이 같은 숫자인 것은 결제 시나리오를 세 번 돌렸고 그 안에서 세 화면을 각각 한 번씩 지나기 때문입니다. `OrderComplete`·`CheckoutCancelled`·`PaymentError`가 각각 3건인 것도 성공·취소·실패 시나리오를 한 번씩 실행한 결과와 맞습니다.
+
+설정은 이렇게 합니다.
 
 1. **Create New → Insights**를 엽니다.
-2. Event로 **Screen Viewed**를 선택합니다.
-3. Metric을 **Total Events**로 둡니다.
+2. Metric으로 **Screen Viewed**를 고릅니다.
+3. 측정 단위를 **Total Events**로 바꿉니다. 기본값은 `Unique Users`인데 데모는 사용자가 한 명뿐이라 전부 1로 깔립니다.
 4. **Breakdown → Screen Name**을 추가합니다.
-5. 화면별 정확한 건수를 읽기 쉽도록 시각화를 **Table**로 바꿉니다.
-6. 앱 실행 시각에 맞춰 **Today** 또는 원하는 기간을 선택합니다.
+5. 시각화를 **Bar**로 바꿉니다. 정확한 숫자만 필요하면 **Table**도 됩니다.
+6. 기간은 **7D**로 둡니다. `Today`는 프로젝트 타임존 기준이라 KST 오늘 실행분이 0건으로 보일 수 있습니다.
 
 캡처에서는 총 69건이 수집됐고 `FeatureLab` 27건, `IntegrationScenarios` 10건, `ProductList`·`Cart`·`Checkout` 각 6건 등으로 분리됐습니다. **Total Events는 화면 노출 횟수**이므로 같은 사용자의 반복 진입도 모두 셉니다. 화면을 본 사람 수가 필요하면 metric을 **Unique Users**로 바꿔야 합니다.
 
@@ -764,7 +791,7 @@ builder = builder
 #### 3. 사용자 화면 여정: Flows
 
 <p align="center">
-  <a href="Docs/Screenshots/analytics-demo/05-mixpanel-screen-flow.png"><img src="Docs/Screenshots/analytics-demo/05-mixpanel-screen-flow.png" alt="Mixpanel Flows expanded by Screen Name" width="900"></a>
+  <a href="Docs/Screenshots/mixpanel/05-flows-screen-journey.png"><img src="Docs/Screenshots/mixpanel/05-flows-screen-journey.png" alt="Mixpanel Flows expanded by Screen Name" width="900"></a>
 </p>
 
 웹 콘솔에서 화면 이동만 남기는 설정은 다음과 같습니다.
@@ -776,7 +803,14 @@ builder = builder
 5. **Hide Events**에서 `feature_lab_action_tap`처럼 화면이 아닌 제품 이벤트를 숨깁니다.
 6. 기간을 맞추고 **Uniques**로 사용자 단위의 Sankey 흐름을 확인합니다.
 
-위 캡처는 `FeatureLab → FeatureLab → LiveTimeline → IntegrationScenarios` 방향으로 이동한 사용자를 집계한 결과입니다. Flows는 개별 로그 한 줄이 아니라 같은 `distinct_id`의 이벤트를 시간순으로 묶은 **집계 여정**입니다. 특정 사용자만 조사하려면 **Filter → Distinct ID**로 범위를 좁히거나 **Users**에서 해당 프로필의 이벤트 타임라인을 확인합니다.
+위 캡처의 기준점은 `FeatureLab`입니다. 여기서 갈래가 나뉘어 `feature_lab_action_tap`, `LiveTimeline`, `IntegrationScenarios`, `ProductList`, `Cart`로 퍼집니다. 데모를 조작한 순서가 그대로 남은 셈입니다.
+
+읽을 때 두 가지를 유념하세요.
+
+- Flows는 로그 한 줄이 아니라 같은 `distinct_id`의 이벤트를 시간순으로 묶은 **집계 여정**입니다. 사용자가 한 명이면 그 한 명의 경로가 100%로 표시됩니다.
+- `Drop-off`는 오류가 아닙니다. 지정한 step 수 안에서 다음 화면이 없었다는 뜻입니다.
+
+특정 사용자만 보려면 **Filter → Distinct ID**로 좁히거나, **Users**에서 그 프로필의 이벤트 타임라인을 봅니다.
 
 #### 4. 앱에서 `Screen Viewed` 만들기
 
@@ -856,9 +890,99 @@ await TraceKit.setUser(id: nil)
 - 같은 `contextID`의 첫 화면에는 직전 화면이 없으므로 `Previous Screen`이 생략되는 것이 정상입니다.
 - 앱 구현을 확인할 때는 **Events 수신 → Insights 집계 → Flows 여정 → identity** 순서로 좁혀 갑니다.
 
+#### Feature Flags — 제어 평면 슬롯의 두 번째 구현
+
+여기까지는 전부 데이터 평면이었습니다. signal이 앱에서 벤더로 나가는 길입니다. Feature Flags는 반대 방향입니다. 콘솔에서 값을 바꾸면 앱 동작이 바뀝니다.
+
+Firebase Remote Config가 하던 일과 같고, 실제로 **같은 슬롯**에 들어갑니다.
+
+| | Firebase Remote Config | Mixpanel Feature Flags |
+|---|---|---|
+| TraceKit 슬롯 | `TraceConfigProvider` | 같음 |
+| 데모의 구현체 | `FirebaseRemoteConfigProvider` | `MixpanelFlagsConfigProvider` |
+| 값이 바뀔 때 | realtime listener가 알려 준다 | 알림이 없다. `refresh()`로 직접 받아온다 |
+
+##### 왜 데모에 넣었나
+
+데이터 평면만 추상화하면 벤더를 갈아 끼울 때 “런타임 동적 설정”이 통째로 사라집니다. `TraceConfigProvider`는 그 구멍을 메우려고 만든 슬롯인데, 구현이 Firebase 하나뿐이면 정말 벤더 중립인지 확인할 방법이 없습니다. 두 번째 구현이 그 확인입니다.
+
+##### 슬롯은 하나뿐이다
+
+`withConfigProvider`는 provider를 하나만 받습니다. Firebase와 Mixpanel을 동시에 쓸 수 없습니다.
+
+```swift
+static func usesMixpanelControlPlane(firebaseReady: Bool, arguments: [String]) -> Bool {
+    arguments.contains("-TraceKitControlPlaneMixpanel") || !firebaseReady
+}
+```
+
+Firebase가 구성돼 있으면 Firebase가 슬롯을 차지합니다. 실행 인자를 주면 Mixpanel로 넘깁니다. `GoogleService-Info.plist`를 빼도 Mixpanel이 그 자리를 이어받습니다.
+
+##### 초기화
+
+`featureFlagsEnabled`는 기본값이 `false`입니다. 짧은 `initialize` 오버로드에는 이 인자가 없으므로 `MixpanelOptions`로 초기화해야 flags API가 원격 값을 받아옵니다.
+
+```swift
+Mixpanel.initialize(options: MixpanelOptions(
+    token: token,
+    trackAutomaticEvents: false,
+    featureFlagsEnabled: true
+))
+```
+
+##### 콘솔에 만들 flag
+
+**Flag Key가 코드에서 읽는 이름입니다.** Mixpanel은 Flag Name에서 Key를 자동으로 만드는데, `TraceKit min level`이라고 적으면 `trace_kit_min_level`이 됩니다. 생성 화면에서 Key를 직접 고쳐야 합니다.
+
+| Flag Key | Flag Type | 값 예시 | 적용되는 곳 |
+|---|---|---|---|
+| `tracekit_min_level` | Dynamic Config | `"warning"` | `minimumLevel` |
+| `tracekit_sampling_rate` | Dynamic Config | `"0.5"` | `defaultPolicy.sampleRate` |
+| `tracekit_rate_limit_per_minute` | Dynamic Config | `"60"` (0이면 미적용) | `defaultPolicy.rateLimit` |
+| `tracekit_enable_crashlytics` | Feature Gate | `true` | `firebase.crashlytics` |
+| `tracekit_enable_analytics` | Feature Gate | `true` | `firebase.analytics` · `mixpanel.analytics` |
+| `tracekit_enable_performance` | Feature Gate | `true` | `firebase.performance` |
+
+`tracekit_enable_sanitizer`는 만들지 않습니다. Firebase 쪽과 같은 이유입니다. 제어 평면을 갈아 끼워도 개인정보 경계는 원격에서 완화할 수 없어야 합니다.
+
+<p align="center">
+  <a href="Docs/Screenshots/mixpanel/06-feature-flags.png"><img src="Docs/Screenshots/mixpanel/06-feature-flags.png" alt="Mixpanel Feature Flags list" width="900"></a>
+</p>
+
+##### payload 에디터의 함정 (실측)
+
+payload 입력칸은 JSON 하이라이팅을 해서 JSON 에디터처럼 보이지만, 동작은 다릅니다. 콘솔의 저장 요청을 가로채 실측한 결과입니다.
+
+- **서버가 문자열만 받습니다.** `0.5`처럼 숫자로 입력하면 콘솔이 `"value": 0.5`로 PUT을 보내고 서버가 `400 — Invalid value for field 'value'`로 거부합니다. **UI는 이 실패를 표시하지 않고 "Saved" 배지를 그대로 보여줍니다.** 값이 사라졌다면 이것부터 의심하세요.
+- `"warning"`, `"0.5"`처럼 따옴표로 감싸 입력하면 저장됩니다. 단 SDK에는 따옴표까지 포함된 문자열(`"variant_value": "\"0.5\""`)로 내려옵니다.
+
+`MixpanelFlagsConfigProvider`가 이 동작을 흡수합니다. 감싼 따옴표를 벗긴 뒤 숫자·불리언은 문자열 파싱까지 시도합니다. 콘솔 입력 규칙은 하나만 기억하면 됩니다. **값은 항상 따옴표로 감싼다.**
+
+##### flag가 없을 때
+
+콘솔에 flag가 없으면 provider는 그 항목을 **건드리지 않습니다**. 빌더에서 정한 기준값이 그대로 남습니다. 원격에 값이 없다는 것을 “비활성”으로 해석하면 콘솔 설정 하나를 빠뜨렸을 때 벤더가 통째로 꺼집니다.
+
+##### 검증
+
+1. 콘솔에서 flag를 만들고 값을 넣은 뒤 활성화합니다. **Draft 상태에서는 SDK가 값을 받지 못합니다.**
+2. `-TraceKitControlPlaneMixpanel` 인자로 앱을 실행합니다.
+3. Feature Lab에서 `Info`와 `Warning` 로그를 보내고 Timeline을 봅니다.
+
+<p align="center">
+  <a href="Docs/Screenshots/mixpanel/07-flags-applied-timeline.png"><img src="Docs/Screenshots/mixpanel/07-flags-applied-timeline.png" alt="Timeline with min level applied from Mixpanel flag" width="360"></a>
+</p>
+
+위 캡처가 실제 검증 결과입니다. `tracekit_min_level = warning`이 적용되어 **INFO 로그는 Timeline에 없고 WARNING만 남았습니다.** 맨 위의 `초기화 전 버퍼링`은 flag가 적용되기 전에 pending buffer로 들어간 로그라 남는 것이 정상입니다.
+
+콘솔에서 값을 바꾼 뒤에는 앱을 다시 실행하거나 `refresh()`를 호출합니다. Firebase와 달리 알림이 오지 않습니다.
+
 ## 5. 신호별 전송 결과 비교
 
-2026년 8월 26일 iPhone 17 Pro Simulator에서 Feature Lab의 `Info`를 실행하고, 이어서 `Typed Error`를 실행했습니다. 로그는 단독으로 외부 issue를 만들지 않으므로 뒤따르는 error와 함께 전송해야 Crashlytics와 Sentry에서 오류 직전 breadcrumb를 확인할 수 있습니다.
+여기까지는 벤더별로 나눠서 봤습니다. 이제 **같은 signal 하나**가 벤더마다 어디까지 도달하는지 비교합니다.
+
+로그 채널이 좋은 예입니다. 로그는 어느 벤더에서도 독립된 issue가 되지 않습니다. Crashlytics와 Sentry는 로그를 **뒤따르는 에러에 붙는 breadcrumb**로만 보관하고, Mixpanel은 아예 받지 않습니다. 그래서 로그만 보내 놓고 콘솔에서 찾으면 아무것도 없습니다.
+
+확인 방법은 로그와 에러를 이어서 보내는 것입니다. 2026년 8월 26일 iPhone 17 Pro Simulator에서 Feature Lab의 `Info`를 누른 뒤 `Typed Error`를 눌렀습니다.
 
 ```swift
 await TraceKit.log(
@@ -878,7 +1002,7 @@ await TraceKit.record(
 )
 ```
 
-### Timeline
+### 5.1 Timeline — 로컬 수신
 
 <p align="center">
   <a href="Docs/Screenshots/log-flow/01-timeline-log-and-error.png"><img src="Docs/Screenshots/log-flow/01-timeline-log-and-error.png" alt="Timeline log and typed error" width="300"></a>
@@ -887,13 +1011,14 @@ await TraceKit.record(
 
 Timeline에는 `Feature Lab INFO 로그`가 독립된 log signal로 즉시 기록되고, 같은 `contextID`의 `FeatureLabDemoError.paymentDeclined`가 뒤따릅니다. 상세 화면에서 로컬 수신 시각, level, category, source, metadata와 correlation ID를 확인할 수 있습니다.
 
-### Sentry 실측 결과와 Crashlytics 동작
+### 5.2 Sentry와 Crashlytics — breadcrumb로만 남는다
 
 [![Sentry typed error with TraceKit breadcrumb](Docs/Screenshots/analytics-demo/03-sentry-adapter-breadcrumb.png)](Docs/Screenshots/analytics-demo/03-sentry-adapter-breadcrumb.png)
 
-두 adapter 모두 log를 독립 issue로 만들지 않고 breadcrumb로 보관합니다. Crashlytics는 `record(error:)`로 생성된 non-fatal event의 로그에서 확인하고, Sentry 실측 화면에서는 `capture(error:)`로 생성된 issue의 Breadcrumbs에 `Feature Lab INFO 로그`와 `action_id=logInfo`가 표시됐습니다. Sentry 캡처의 시각은 UTC로 표시되며 Timeline의 실행 순서와 일치합니다.
+두 adapter 모두 로그를 독립 issue로 만들지 않습니다. breadcrumb로만 보관합니다.
 
-현재 README에는 실제 확인된 Sentry 캡처만 싣습니다. Crashlytics는 dSYM과 동일 바이너리의 issue가 콘솔에서 심볼화된 뒤 캡처를 추가하며, 존재하지 않는 이미지 경로를 placeholder로 두지 않습니다.
+- **Sentry**: `capture(error:)`가 만든 issue의 `Breadcrumbs`에 `Feature Lab INFO 로그`와 `action_id=logInfo`가 붙었습니다. 위 캡처의 시각은 UTC입니다. Timeline의 실행 순서와 일치합니다.
+- **Crashlytics**: `record(error:)`가 만든 non-fatal event의 `로그 및 탐색경로` 탭에서 같은 로그를 확인합니다. 캡처는 [4절 Crashlytics](#crashlytics--breadcrumb과-커스텀-키)에 있습니다.
 
 ```swift
 // FirebaseCrashlyticsTraceDestination
@@ -905,7 +1030,7 @@ SentrySDK.addBreadcrumb(crumb)
 SentrySDK.capture(error: error.error)
 ```
 
-### Mixpanel
+### 5.3 Mixpanel — 아예 받지 않는다
 
 <p align="center">
   <a href="Docs/Screenshots/log-flow/05-mixpanel-log-not-routed.png"><img src="Docs/Screenshots/log-flow/05-mixpanel-log-not-routed.png" alt="Mixpanel log event not routed" width="700"></a>
@@ -920,11 +1045,9 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 | Sentry | error/issue의 breadcrumb | 독립 issue 없음 |
 | Mixpanel | 지원하지 않음 | event가 생기지 않는 것이 정상 |
 
-> 문서에서는 세로형 앱 화면을 300px, 콘솔 화면을 최대 900px로 표시합니다. 이미지를 누르면 원본 크기로 확인할 수 있습니다.
-
 ## 6. Adapter 매핑
 
-| TraceKit semantic | Local | Firebase | Sentry | Mixpanel |
+| TraceKit channel | Local | Firebase | Sentry | Mixpanel |
 |---|---|---|---|---|
 | Log | OSLog, File, Timeline | Crashlytics breadcrumb | Breadcrumb | - |
 | Error | Timeline | Crashlytics | Issue | - |
@@ -934,6 +1057,8 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 | Diagnostic | Timeline | SDK 자동 수집과 중복 방지 | SDK 자동 수집과 중복 방지 | - |
 
 같은 TraceKit 이벤트가 Firebase와 Mixpanel에 각각 한 번씩 보이는 것은 의도한 fan-out입니다. 한 벤더 안에서 두 번 보이면 자동 수집이나 중복 adapter 등록을 먼저 확인하세요.
+
+위 표는 channel별 destination, 즉 데이터 평면입니다. 제어 평면은 채널이 아니라 슬롯 하나이므로 표에 넣지 않았습니다. `TraceConfigProvider` 구현은 [Firebase Remote Config](#remote-config--게시한-매개변수)와 [Mixpanel Feature Flags](#feature-flags--제어-평면-슬롯의-두-번째-구현) 둘 중 하나만 동시에 씁니다.
 
 ### 제품 앱으로 옮길 때의 팁
 
@@ -947,7 +1072,9 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 
 ## 7. 개인정보와 배포 경계
 
-- sanitizer는 destination보다 먼저 실행됩니다.
+이 데모가 지키는 규칙입니다. 제품 앱으로 옮길 때 그대로 가져가세요.
+
+- sanitizer는 destination보다 먼저 실행됩니다. 벤더 SDK가 원본 문자열을 볼 기회 자체가 없습니다.
 - Mixpanel의 IP 기반 City·Region·Country 추론은 초기화 직후 비활성화합니다. SDK 6.3.0은 생성자 옵션이 없어 이전 실행의 pending queue가 생성 중 먼저 flush되는 경우까지 `ip=0`을 보장하지 않습니다. 엄격한 no-IP 정책에는 proxy 또는 생성자 옵션을 지원하는 SDK가 필요합니다.
 - Mixpanel People property는 명시한 `plan`만 허용하며 email, 이름, 전화번호를 보내지 않습니다.
 - 마스킹된 식별자는 `identify`에 사용하지 않습니다.
@@ -958,6 +1085,8 @@ Mixpanel Events에서 같은 로그 이름을 검색하면 `0 matches`가 나옵
 - 배포 전 Xcode aggregate privacy report와 App Store Connect Privacy Nutrition Label에서 User ID, Device ID, Product Interaction 수집을 검토합니다.
 
 ## 8. 검증
+
+Core와 데모를 각각 테스트합니다.
 
 ```bash
 # Core
